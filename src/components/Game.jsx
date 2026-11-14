@@ -12,24 +12,24 @@ import SocketManager from "../network/SocketManager";
 import MultiplayerHandler from "../game/MultiplayerHandler";
 import { createPhaserGame } from "../game/PhaserConfig";
 import { fetchOutfit, updateOutfit } from "../api/items";
-import { fetchFarm, plantSeed, harvestPlot, renameFarm, unlockPlanter } from "../api/farm";
+import { fetchFarm, plantSeed, harvestPlot, destroyPlot } from "../api/farm";
 import ChatBox from "./ChatBox";
 import LoadingOverlay from "./LoadingOverlay";
 import PlayerProfile from "./PlayerProfile";
 import PlayerContextMenu from "./PlayerContextMenu";
 import PlantPicker from "./PlantPicker";
-import RenamePopup from "./RenamePopup";
-import UnlockPopup from "./UnlockPopup";
+import PlotPopup from "./PlotPopup";
+import FarmVendorShop from "./FarmVendorShop";
 import PlanterSystem, {
   SEEDS,
   GROW_MS,
-  DEFAULT_PLANTER_NAME,
-  PLANTER_NAME_MAX,
-  PLANTER_PRICES,
+  FERTILIZED_GROW_MS,
   PLOT_COUNT,
-  BED_FRONT_W,
+  SHELF_W,
   getSeed,
 } from "../game/PlanterSystem";
+import FarmVendor from "../game/FarmVendor";
+import GreenhouseRoom from "../game/GreenhouseRoom";
 import SeedField from "../game/SeedField";
 import ShellSystem from "../game/ShellSystem";
 import RainSystem from "../game/RainSystem";
@@ -44,7 +44,20 @@ import {
 } from "../game/LocalPlayer";
 import { getSlotKey, getConflictSlots, LAYER_ORDER } from "../game/avatar/LayerConfig.js";
 
-export default function Game({ user, onEquippedChange, onOutfitChange, onSkinColorChange, equipRef, unequipRef, applyLookBatchRef, changeMapRef, onSocketReady, onOnlinePlayersChange, onMapChange, onCoinsEarned, onXpEarned, seedInventory, onSeedCountChange, onBalancesChanged }) {
+/**
+ * Consumables that can be mixed into a plot when sowing it, keyed by the
+ * catalogue id in fv-game-back/lib/consumables.js. `flag` is the plantSeed()
+ * option it sets.
+ */
+const FARM_BUFFS = [
+  { id: "fertilizer",        flag: "fertilize", effect: "Grows 50% faster" },
+  { id: "protection_potion", flag: "protect",   effect: "Can't be destroyed" },
+];
+
+/** World y of the floor the Farm's shelf stands on; players walk below it. */
+const SHELF_BOTTOM = 880;
+
+export default function Game({ user, onEquippedChange, onOutfitChange, onSkinColorChange, equipRef, unequipRef, applyLookBatchRef, changeMapRef, onSocketReady, onOnlinePlayersChange, onMapChange, onCoinsEarned, onXpEarned, seedInventory, onSeedCountChange, consumables, onConsumablesChange, onBalancesChanged }) {
   const gameRef = useRef(null);
   const socketRef = useRef(null);
   const mpRef = useRef(null);
@@ -76,28 +89,35 @@ export default function Game({ user, onEquippedChange, onOutfitChange, onSkinCol
   const [teleportProgress, setTeleportProgress] = useState(1);
 
   // Farm props (Farm map only): one PlanterSystem per bed, left to right. Each
-  // owns its own plot state; React only renders the picker and the payout
-  // toast on top of them.
+  // owns its own plot state; React only renders the popups and the payout
+  // toast on top of them. The beds are shared — every player on the Farm sees
+  // the same plots, kept in step over the socket.
   const plantersRef = useRef([]);
-  // How many beds the player has opened, counting the free one.
-  const unlockedPlantersRef = useRef(1);
-  // { planter, price, x, y } while the unlock confirmation is open.
-  const [unlockTarget, setUnlockTarget] = useState(null);
-  const unlockRef = useRef(null);
+  // The gardener NPC who sells Fertilizer and Protection Potions.
+  const vendorRef = useRef(null);
+  // The greenhouse interior drawn around the shelf.
+  const roomRef = useRef(null);
+  // { x, y } while her shop is open.
+  const [vendorShop, setVendorShop] = useState(null);
+  const vendorShopRef = useRef(null);
+  // { info, x, y } while a planted plot's popup is open — see PlotPopup.
+  const [plotTarget, setPlotTarget] = useState(null);
+  const plotTargetRef = useRef(null);
+  // The server's growing times, for the seed picker's "ripens in" line.
+  const growTimesRef = useRef({ growMs: GROW_MS, fertilizedGrowMs: FERTILIZED_GROW_MS });
+  // Read by the Phaser callbacks, which outlive any one render.
+  const userIdRef = useRef(user?.id);
+  userIdRef.current = user?.id;
   // Seeds lying on the ground, on maps that drop them (the Garden).
   const seedFieldRef = useRef(null);
   // Decorative shell on the Beach — clicking it opens the match-3 minigame.
   const shellRef = useRef(null);
   const rainRef = useRef(null);
   const [shellGameOpen, setShellGameOpen] = useState(false);
-  // { index, x, y } — the plot the seed picker is open for
+  // { index, x, y, fertilize, protect } — the plot the seed picker is open
+  // for, and which buffs are switched on for it
   const [plantMenu, setPlantMenu] = useState(null);
   const plantMenuRef = useRef(null);
-  // { x, y, value } while the planter's name board is being edited. The name is
-  // kept out here so it survives the planter being rebuilt on a teleport.
-  const [renameTarget, setRenameTarget] = useState(null);
-  const renameRef = useRef(null);
-  const planterNameRef = useRef(DEFAULT_PLANTER_NAME);
   // Server clock minus this machine's, measured when the farm is fetched. The
   // planter grows against it so a plot can't look ripe here before the server
   // will let it be harvested.
@@ -113,6 +133,8 @@ export default function Game({ user, onEquippedChange, onOutfitChange, onSkinCol
   onXpEarnedRef.current = onXpEarned;
   const onSeedCountChangeRef = useRef(onSeedCountChange);
   onSeedCountChangeRef.current = onSeedCountChange;
+  const onConsumablesChangeRef = useRef(onConsumablesChange);
+  onConsumablesChangeRef.current = onConsumablesChange;
   const onBalancesChangedRef = useRef(onBalancesChanged);
   onBalancesChangedRef.current = onBalancesChanged;
 
@@ -125,16 +147,31 @@ export default function Game({ user, onEquippedChange, onOutfitChange, onSkinCol
   /** The bed a farm-wide plot index belongs to. */
   const planterFor = (plotIndex) => plantersRef.current[Math.floor(plotIndex / PLOT_COUNT)];
 
-  // Sowing costs a seed from the bag. The server claims the plot and spends the
-  // seed together, so a refused plant never costs a seed and a seed spent
+  // Sowing costs a seed from the bag, plus a Fertilizer and/or Protection
+  // Potion if any were switched on. The server claims the plot and spends them
+  // together, so a refused plant never costs anything and whatever was spent
   // always leaves something growing.
-  const handleSowSeed = useCallback(async (plotIndex, seedId) => {
+  const handleSowSeed = useCallback(async (plotIndex, seedId, buffs) => {
     try {
-      const { plot, count } = await plantSeed(plotIndex, seedId);
+      const { plot, count, owned } = await plantSeed(plotIndex, seedId, buffs);
       onSeedCountChangeRef.current?.(seedId, count);
-      planterFor(plot.plotIndex)?.plant(plot.plotIndex, plot.seedId, plot.plantedAt);
+      if (owned) onConsumablesChangeRef.current?.(owned);
+      planterFor(plot.plotIndex)?.setPlot(plot);
     } catch (err) {
       showToast({ text: err.message || "That seed wouldn't go in" });
+    }
+  }, [showToast]);
+
+  // Pulling up someone else's plant. The server checks it isn't protected and
+  // tells everyone on the Farm — the owner too, wherever they are.
+  const handleDestroyPlot = useCallback(async (plotIndex) => {
+    const info = planterFor(plotIndex)?.plotInfo(plotIndex);
+    try {
+      await destroyPlot(plotIndex);
+      planterFor(plotIndex)?.remove(plotIndex, "destroyed");
+      if (info) showToast({ text: `You destroyed ${info.ownerName}'s ${getSeed(info.seedId).name}` });
+    } catch (err) {
+      showToast({ text: err.message || "That plant wouldn't budge" });
     }
   }, [showToast]);
 
@@ -152,31 +189,16 @@ export default function Game({ user, onEquippedChange, onOutfitChange, onSkinCol
     }
   }, [showToast]);
 
-  // Opens every bed up to `count` that is still showing its price tag.
-  const applyUnlockedPlanters = (count) => {
-    unlockedPlantersRef.current = count;
-    plantersRef.current.forEach((p, i) => { if (i < count) p.unlock(); });
-  };
-
-  // Buying a bed is the server's call too — it takes the Lis and opens the bed
-  // in one step, so the bed only opens once that lands.
-  const handleUnlockPlanter = useCallback(async (planter) => {
-    try {
-      const result = await unlockPlanter(planter);
-      applyUnlockedPlanters(result.unlockedPlanters);
-      onBalancesChangedRef.current?.({ gems: result.gems, vial: result.vial });
-      showToast({ text: `Planter ${planter} unlocked!` });
-    } catch (err) {
-      showToast({ text: err.message || "Couldn't unlock that planter" });
-    }
-  }, [showToast]);
-
   // Rebuilds (or tears down) a map's props for whichever map just became
-  // active: the Farm's planters, the Garden's seed drops, and the Beach's
-  // shell. Each one lives only as long as the map that declares it.
+  // active: the Farm's planters and gardener, the Garden's seed drops, and the
+  // Beach's shell. Each one lives only as long as the map that declares it.
   const mountMapProps = useCallback((scene, map) => {
     plantersRef.current.forEach((p) => p.destroy());
     plantersRef.current = [];
+    vendorRef.current?.destroy();
+    vendorRef.current = null;
+    roomRef.current?.destroy();
+    roomRef.current = null;
     seedFieldRef.current?.destroy();
     seedFieldRef.current = null;
     shellRef.current?.destroy();
@@ -185,8 +207,8 @@ export default function Game({ user, onEquippedChange, onOutfitChange, onSkinCol
     rainRef.current = null;
     setShellGameOpen(false);
     setPlantMenu(null);
-    setRenameTarget(null);
-    setUnlockTarget(null);
+    setPlotTarget(null);
+    setVendorShop(null);
 
     // Seed drops. The server pushes the current ground state on join and on
     // every teleport, so a fresh field fills itself in; asking again covers a
@@ -212,47 +234,44 @@ export default function Game({ user, onEquippedChange, onOutfitChange, onSkinCol
 
     if (!map.planter) return;
 
-    // Three identical beds in a row, left of the painted tree. They differ only
-    // in where they stand: same size, same horizon, each seen straight on, so
-    // each is an exact copy of the first.
-    const spacing = BED_FRONT_W + 90;
-    const groupX  = Math.round(map.width * 0.42);
-    const vpY     = Math.round(map.height * (map.horizon ?? 0.4));
-    const centerY = Math.round(map.height * 0.65);
-    const unlocked = unlockedPlantersRef.current;
-    const planters = PLANTER_PRICES.map((price, i) => {
-      const centerX = Math.round(groupX + (i - (PLANTER_PRICES.length - 1) / 2) * spacing);
-      return new PlanterSystem(scene, {
-        centerX,
-        centerY,
-        vpY,
-        plotOffset: i * PLOT_COUNT,
-        // Only the first bed carries the farm's name, and only it can be renamed.
-        name: i === 0 ? planterNameRef.current : `PLANTER ${i + 1}`,
-        renamable: i === 0,
-        locked: i >= unlocked,
-        lockLabel: `🔒  Unlock for ${price} Lis`,
-        timeOffset: serverOffsetRef.current,
-        onPlotClick: (index, pos) =>
-          setPlantMenu({ index, x: pos.clientX, y: pos.clientY }),
-        onHarvest: handleHarvestPlot,
-        onRenameClick: (pos, currentName) =>
-          setRenameTarget({ x: pos.clientX, y: pos.clientY, value: currentName }),
-        onUnlockClick: (pos) => {
-          const next = unlockedPlantersRef.current + 1;
-          if (i + 1 > next) {
-            showToast({ text: `Unlock Planter ${next} first` });
-            return;
-          }
-          setUnlockTarget({ planter: i + 1, price, x: pos.clientX, y: pos.clientY });
-        },
+    // One big greenhouse shelf of pots standing at the back of the field. It
+    // belongs to nobody — any visitor can sow into any empty pot. Kept in an
+    // array so every other piece of farm code can stay agnostic about how many
+    // shelves there are.
+    const shelfX = Math.round(map.width * 0.42);
+    if (map.room === "greenhouse") {
+      roomRef.current = new GreenhouseRoom(scene, {
+        width: map.width,
+        height: map.height,
+        floorY: SHELF_BOTTOM,
+        shelfLeft: shelfX - SHELF_W / 2,
+        shelfRight: shelfX + SHELF_W / 2,
       });
-    });
+    }
+    const planters = [
+      new PlanterSystem(scene, {
+        centerX: shelfX,
+        bottom: SHELF_BOTTOM,
+        plotOffset: 0,
+        name: "GREENHOUSE",
+        localUserId: userIdRef.current,
+        timeOffset: serverOffsetRef.current,
+        onPlotClick: (index, pos) => {
+          setPlotTarget(null);
+          setPlantMenu({ index, x: pos.clientX, y: pos.clientY, fertilize: false, protect: false });
+        },
+        onHarvest: handleHarvestPlot,
+        onPlantClick: (info, pos) => {
+          setPlantMenu(null);
+          setPlotTarget({ info, x: pos.clientX, y: pos.clientY });
+        },
+      }),
+    ];
     plantersRef.current = planters;
 
-    // Keep the player on the grass in front of the beds, so they can never
-    // wander in behind them.
-    const groundTop = Math.max(...planters.map((p) => p.baseDepth)) + 8;
+    // Keep the player on the floor in front of the shelf, so they can never
+    // wander in behind it.
+    const groundTop = SHELF_BOTTOM + 8;
     worldRef.current.walkableZones = [[
       [0, groundTop],
       [map.width, groundTop],
@@ -260,24 +279,39 @@ export default function Game({ user, onEquippedChange, onOutfitChange, onSkinCol
       [0, map.height],
     ]];
 
-    // Fill the beds in from the server. Anything sown on a previous visit has
-    // been growing in the meantime, so it comes back part-grown — or ripe.
+    // The gardener stands on the floor to the right of the shelf.
+    if (map.vendor) {
+      vendorRef.current = new FarmVendor(scene, {
+        x: Math.round(shelfX + SHELF_W / 2 + 140),
+        y: groundTop + 80,
+        onClick: (pos) => {
+          setPlantMenu(null);
+          setPlotTarget(null);
+          setVendorShop({ x: pos.clientX, y: pos.clientY });
+        },
+      });
+    }
+
+    // Fill the beds in from the server. Anything sown before has been growing
+    // in the meantime, so it comes back part-grown — or ripe. Changes after
+    // this arrive over the socket (farm:plot / farm:cleared).
     const askedAt = Date.now();
     fetchFarm()
-      .then(({ name, plots, growMs, now, unlockedPlanters }) => {
+      .then(({ plots, growMs, fertilizedGrowMs, now }) => {
         if (plantersRef.current !== planters) return;
         // Blame half the round trip on each direction, so the offset doesn't
         // absorb the whole latency and start ripening plots early.
         serverOffsetRef.current = now - (askedAt + (Date.now() - askedAt) / 2);
+        growTimesRef.current = {
+          growMs: growMs ?? GROW_MS,
+          fertilizedGrowMs: fertilizedGrowMs ?? FERTILIZED_GROW_MS,
+        };
         for (const planter of planters) {
           planter.timeOffset = serverOffsetRef.current;
-          planter.growMs = growMs;
           planter.load(plots);
         }
-        planterNameRef.current = planters[0].setName(name);
-        applyUnlockedPlanters(unlockedPlanters ?? 1);
       })
-      .catch(() => showToast({ text: "Couldn't load your farm" }));
+      .catch(() => showToast({ text: "Couldn't load the farm" }));
   }, [handleHarvestPlot, showToast]);
 
   useEffect(() => {
@@ -322,6 +356,25 @@ export default function Game({ user, onEquippedChange, onOutfitChange, onSkinCol
         showToast({ text: `Picked up a ${getSeed(seedId).name} seed` });
       });
       socketManager.onSeedError(({ message }) => showToast({ text: message }));
+
+      // ── Shared Farm ──────────────────────────────────
+      // Every sowing, harvest and destruction on the Farm is broadcast to
+      // everyone standing there. Our own actions come back too; the beds treat
+      // those repeats as no-ops. A popup open on a plot that just changed is
+      // describing something that's gone, so it closes.
+      const closePopupOn = (plotIndex) =>
+        setPlotTarget((prev) => (prev?.info.plotIndex === plotIndex ? null : prev));
+      socketManager.onFarmPlot((plot) => {
+        const planter = planterFor(plot.plotIndex);
+        if (planter?.setPlot(plot)) closePopupOn(plot.plotIndex);
+      });
+      socketManager.onFarmCleared(({ plotIndex, reason }) => {
+        planterFor(plotIndex)?.remove(plotIndex, reason);
+        closePopupOn(plotIndex);
+      });
+      socketManager.onFarmDestroyed(({ seedId, by }) =>
+        showToast({ text: `${by} destroyed your ${getSeed(seedId).name}!` }),
+      );
 
       const mp = new MultiplayerHandler(socketManager, {
         setChatMessages,
@@ -410,8 +463,8 @@ export default function Game({ user, onEquippedChange, onOutfitChange, onSkinCol
           if (teleportingRef.current) return;
           if (this.input.hitTestPointer(pointer).length > 0) return;
           setPlantMenu(null);
-          setRenameTarget(null);
-          setUnlockTarget(null);
+          setPlotTarget(null);
+          setVendorShop(null);
           movement.handleClick(this, pointer, worldRef.current.walkableZones);
         });
 
@@ -471,6 +524,8 @@ export default function Game({ user, onEquippedChange, onOutfitChange, onSkinCol
       cancelled = true;
       clearTimeout(harvestToastTimerRef.current);
       plantersRef.current = [];
+      vendorRef.current = null;
+      roomRef.current = null;
       seedFieldRef.current = null;
       shellRef.current = null;
       rainRef.current = null;
@@ -638,6 +693,23 @@ export default function Game({ user, onEquippedChange, onOutfitChange, onSkinCol
     (seed) => ({ ...seed, count: seedInventory[seed.id] }),
   );
 
+  // The buffs the seed picker offers, with how many the player holds and
+  // whether each is switched on for the plot being sown. Names and icons come
+  // from the server's catalogue.
+  const plantBuffs = FARM_BUFFS.map((buff) => {
+    const item = consumables?.catalogue?.find((c) => c.id === buff.id);
+    return {
+      id: buff.id,
+      name: item?.name ?? buff.id,
+      icon: item?.icon ?? "✨",
+      effect: buff.effect,
+      count: consumables?.owned?.[buff.id] ?? 0,
+      on: !!plantMenu?.[buff.flag],
+    };
+  });
+  const { growMs, fertilizedGrowMs } = growTimesRef.current;
+  const ripensIn = Math.round((plantMenu?.fertilize ? fertilizedGrowMs : growMs) / 1000);
+
   const handleSend = useCallback((text) => {
     socketRef.current?.sendChatMessage(text);
   }, []);
@@ -646,46 +718,30 @@ export default function Game({ user, onEquippedChange, onOutfitChange, onSkinCol
     socketRef.current?.sendWhisper(toId, text);
   }, []);
 
+  // The Farm's popups close on a click anywhere outside them. Canvas clicks are
+  // resolved by the Phaser pointerdown handler instead, which also knows when
+  // the click landed on another plot or on the gardener.
   useEffect(() => {
-    if (!renameTarget) return;
-    const keyboard = sceneRef.current?.input?.keyboard;
-    const manager = keyboard?.manager;
-    if (!manager) return;
-
-    // Drop any key currently held, or the avatar keeps walking while the field
-    // has focus and the key-up never arrives.
-    keyboard.resetKeys();
-    movementRef.current?.reset();
-
-    const wasEnabled = manager.enabled;
-    manager.enabled = false;
-    return () => {
-      manager.enabled = wasEnabled;
-      keyboard.resetKeys();
-    };
-  }, [renameTarget]);
-
-  useEffect(() => {
-    if (!renameTarget) return;
+    if (!plotTarget) return;
     const onDown = (e) => {
       if (e.target?.tagName === "CANVAS") return;
-      if (renameRef.current?.contains(e.target)) return;
-      setRenameTarget(null);
+      if (plotTargetRef.current?.contains(e.target)) return;
+      setPlotTarget(null);
     };
     document.addEventListener("mousedown", onDown);
     return () => document.removeEventListener("mousedown", onDown);
-  }, [renameTarget]);
+  }, [plotTarget]);
 
   useEffect(() => {
-    if (!unlockTarget) return;
+    if (!vendorShop) return;
     const onDown = (e) => {
       if (e.target?.tagName === "CANVAS") return;
-      if (unlockRef.current?.contains(e.target)) return;
-      setUnlockTarget(null);
+      if (vendorShopRef.current?.contains(e.target)) return;
+      setVendorShop(null);
     };
     document.addEventListener("mousedown", onDown);
     return () => document.removeEventListener("mousedown", onDown);
-  }, [unlockTarget]);
+  }, [vendorShop]);
 
   useEffect(() => {
     if (!plantMenu) return;
@@ -882,29 +938,6 @@ export default function Game({ user, onEquippedChange, onOutfitChange, onSkinCol
             `+${harvestToast.amount.toLocaleString()} ${harvestToast.type === "xp" ? "XP" : "coins"}`}
         </div>
       )}
-      {renameTarget && createPortal(
-        <RenamePopup
-          ref={renameRef}
-          x={renameTarget.x}
-          y={renameTarget.y}
-          title="Name this planter"
-          initialValue={renameTarget.value}
-          maxLength={PLANTER_NAME_MAX}
-          onSave={(name) => {
-            // Show the trimmed name straight away, then let the server's own
-            // trimming have the last word when it answers.
-            const applied = plantersRef.current[0]?.setName(name);
-            if (applied) planterNameRef.current = applied;
-            renameFarm(name)
-              .then(({ name: stored }) => {
-                planterNameRef.current = plantersRef.current[0]?.setName(stored) ?? stored;
-              })
-              .catch(() => showToast({ text: "Couldn't save that name" }));
-          }}
-          onClose={() => setRenameTarget(null)}
-        />,
-        document.body
-      )}
       {plantMenu && createPortal(
         <PlantPicker
           ref={plantMenuRef}
@@ -913,24 +946,48 @@ export default function Game({ user, onEquippedChange, onOutfitChange, onSkinCol
           title="Plant a seed"
           items={ownedSeeds}
           empty="No seeds yet — they drop in the Garden."
-          footer={`Ripens in ${Math.round(
-            (plantersRef.current[0]?.growMs ?? GROW_MS) / 1000,
-          )}s`}
-          onPick={(id) => handleSowSeed(plantMenu.index, id)}
+          footer={`Ripens in ${ripensIn}s${plantMenu.protect ? " · protected" : ""}`}
+          buffs={plantBuffs}
+          onToggleBuff={(id) => {
+            const { flag } = FARM_BUFFS.find((b) => b.id === id);
+            setPlantMenu((prev) => (prev ? { ...prev, [flag]: !prev[flag] } : prev));
+          }}
+          onPick={(id) =>
+            handleSowSeed(plantMenu.index, id, {
+              fertilize: plantMenu.fertilize,
+              protect: plantMenu.protect,
+            })
+          }
           onClose={() => setPlantMenu(null)}
         />,
         document.body
       )}
-      {unlockTarget && createPortal(
-        <UnlockPopup
-          ref={unlockRef}
-          x={unlockTarget.x}
-          y={unlockTarget.y}
-          title={`Unlock Planter ${unlockTarget.planter}`}
-          price={unlockTarget.price}
+      {plotTarget && createPortal(
+        <PlotPopup
+          ref={plotTargetRef}
+          x={plotTarget.x}
+          y={plotTarget.y}
+          info={plotTarget.info}
+          timeOffset={serverOffsetRef.current}
+          onDestroy={handleDestroyPlot}
+          onClose={() => setPlotTarget(null)}
+        />,
+        document.body
+      )}
+      {vendorShop && createPortal(
+        <FarmVendorShop
+          ref={vendorShopRef}
+          x={vendorShop.x}
+          y={vendorShop.y}
+          catalogue={consumables?.catalogue}
+          owned={consumables?.owned}
           balance={user?.gems ?? 0}
-          onConfirm={() => handleUnlockPlanter(unlockTarget.planter)}
-          onClose={() => setUnlockTarget(null)}
+          onOwnedChange={(owned) => onConsumablesChangeRef.current?.(owned)}
+          onPurchased={({ gems, vial, owned }) => {
+            onBalancesChangedRef.current?.({ gems, vial });
+            onConsumablesChangeRef.current?.(owned);
+          }}
+          onClose={() => setVendorShop(null)}
         />,
         document.body
       )}

@@ -101,6 +101,53 @@ const Footer = styled.div`
   color: rgba(200, 180, 235, 0.75);
 `;
 
+// Optional extras mixed into the plot along with the seed (Fertilizer,
+// Protection Potion). Each is a toggle; one the player has none of is greyed
+// out but still shown, so they know it exists.
+const Buffs = styled.div`
+  display: flex;
+  gap: 6px;
+  padding: 0 6px 8px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+`;
+
+const BuffToggle = styled.button`
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
+  color: rgba(235, 220, 255, 0.9);
+  background: ${({ $on }) => ($on ? "rgba(255, 200, 70, 0.18)" : "rgba(255, 255, 255, 0.04)")};
+  border: 1px solid ${({ $on }) => ($on ? "rgba(255, 210, 90, 0.7)" : "rgba(255, 255, 255, 0.12)")};
+
+  &:hover:not(:disabled) {
+    background: ${({ $on }) => ($on ? "rgba(255, 200, 70, 0.26)" : "rgba(150, 80, 255, 0.2)")};
+  }
+
+  &:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+
+  span[data-head] {
+    font-size: 12px;
+    font-weight: 700;
+  }
+
+  span[data-effect] {
+    font-size: 10px;
+    color: rgba(220, 205, 245, 0.75);
+  }
+`;
+
 function rewardLabel({ type, amount }) {
   return type === "xp" ? `+${amount} XP` : `+${amount.toLocaleString()} coins`;
 }
@@ -110,10 +157,12 @@ function rewardLabel({ type, amount }) {
  * fruit on the tree. `items` supply `{ id, name, icon, reward }`, plus an
  * optional `rarity` and `count` for things held in a limited stock.
  * `empty` is shown when there is nothing to pick.
+ * `buffs`, when given, are toggles shown above the list —
+ * `{ id, icon, name, effect, count, on }` — flipped with `onToggleBuff(id)`.
  * Rendered into document.body, so `x`/`y` are viewport coordinates.
  */
 const PlantPicker = forwardRef(function PlantPicker(
-  { x, y, title, items, empty, footer, onPick, onClose },
+  { x, y, title, items, empty, footer, buffs, onToggleBuff, onPick, onClose },
   ref,
 ) {
   const innerRef = useRef(null);
@@ -149,6 +198,24 @@ const PlantPicker = forwardRef(function PlantPicker(
   return (
     <Menu ref={setRefs} style={{ left: x, top: y }} onContextMenu={(e) => e.preventDefault()}>
       <Title>{title}</Title>
+      {buffs?.length > 0 && (
+        <Buffs>
+          {buffs.map((buff) => (
+            <BuffToggle
+              key={buff.id}
+              $on={buff.on}
+              disabled={buff.count === 0}
+              title={buff.count === 0 ? `You have no ${buff.name}` : buff.name}
+              onClick={() => onToggleBuff?.(buff.id)}
+            >
+              <span data-head>
+                {buff.icon} x{buff.count}
+              </span>
+              <span data-effect>{buff.effect}</span>
+            </BuffToggle>
+          ))}
+        </Buffs>
+      )}
       {items.length === 0 && <Empty>{empty}</Empty>}
       {items.map((item) => (
         <ItemRow

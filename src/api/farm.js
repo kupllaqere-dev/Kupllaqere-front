@@ -19,40 +19,38 @@ async function post(path, body) {
 }
 
 /**
- * The player's planter: its name, its occupied plots, and the server's clock.
- * Plots carry `plantedAt`/`readyAt` as epoch ms — growth is derived from those,
- * so a crop sown before the player logged out comes back part-grown.
+ * The shared Farm: every occupied plot, whoever sowed it, plus the server's
+ * clock. Plots carry `plantedAt`/`readyAt` as epoch ms — growth is derived from
+ * those, so a crop sown before its owner logged out comes back part-grown —
+ * and `ownerId`, `ownerName`, `fertilized` and `shielded`.
  */
 export async function fetchFarm() {
   const res = await fetch(`${API}/api/farm`, { headers: authHeaders() });
-  if (!res.ok) throw new Error("Failed to load your farm");
-  return res.json(); // { name, growMs, plotCount, unlockedPlanters, planterPrices, now, plots }
-}
-
-/** Sows one seed from the bag. Resolves with { plot, seedId, count }. */
-export function plantSeed(plotIndex, seedId) {
-  return post("/plant", { plotIndex, seedId });
+  if (!res.ok) throw new Error("Failed to load the farm");
+  return res.json(); // { growMs, fertilizedGrowMs, plotCount, now, plots }
 }
 
 /**
- * Takes a ripe plot. Resolves with the reward plus the balances the server now
- * holds: { reward, coins, gems, level, xp, xpForNextLevel, maxLevel, xpPercent }.
- * xp is XP into the current level and xpForNextLevel what the curve charges for
- * the next one (null at maxLevel) — see fv-game-back/lib/xp.js.
+ * Sows one seed from the bag, optionally mixing in Fertilizer and/or a
+ * Protection Potion. Resolves with { plot, seedId, count, owned? } — `owned` is
+ * the consumables bag after the buffs were spent, when any were.
+ */
+export function plantSeed(plotIndex, seedId, { fertilize = false, protect = false } = {}) {
+  return post("/plant", { plotIndex, seedId, fertilize, protect });
+}
+
+/**
+ * Takes one of the player's own ripe plots. Resolves with the reward plus the
+ * balances the server now holds: { reward, coins, gems, level, xp,
+ * xpForNextLevel, maxLevel, xpPercent }. xp is XP into the current level and
+ * xpForNextLevel what the curve charges for the next one (null at maxLevel) —
+ * see fv-game-back/lib/xp.js.
  */
 export function harvestPlot(plotIndex) {
   return post("/harvest", { plotIndex });
 }
 
-/** Renames the plaque. Resolves with the name the server actually stored. */
-export function renameFarm(name) {
-  return post("/name", { name });
-}
-
-/**
- * Buys bed `planter` (1-based) with Lis. Resolves with
- * { unlockedPlanters, gems, vial? } — vial is set when the spend filled one.
- */
-export function unlockPlanter(planter) {
-  return post("/unlock", { planter });
+/** Pulls up somebody else's unprotected plant. Resolves with { plotIndex, seedId }. */
+export function destroyPlot(plotIndex) {
+  return post("/destroy", { plotIndex });
 }

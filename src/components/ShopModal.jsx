@@ -736,7 +736,8 @@ function ShopModal({ onClose, gems = 0, onPurchaseComplete, onConsumablesChange 
                 </Card>
 
                 {(consumables?.catalogue || [])
-                  .filter((item) => item.purchasable !== false)
+                  // Items with a `vendor` are sold by an NPC in the world instead.
+                  .filter((item) => item.purchasable !== false && !item.vendor)
                   .map((item) => {
                   const owned = consumables.owned?.[item.id] ?? 0;
                   const affordable = gems >= item.cost;

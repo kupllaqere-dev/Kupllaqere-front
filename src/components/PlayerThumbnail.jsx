@@ -1,25 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { avatarCompositor } from "../game/avatar/AvatarCompositor.js";
-import { ROWS } from "../game/avatar/LayerConfig.js";
-import { lookupUser } from "../api/auth.js";
-
-// Crop within the front-facing idle frame (col 0, 510×900) to show head + shoulders
-const CROP = { sx: 163, sy: 105, sw: 185, sh: 185 };
-
-
-const appearanceCache = new Map();
-function fetchAppearance(playerName) {
-  if (appearanceCache.has(playerName)) return appearanceCache.get(playerName);
-  const promise = lookupUser(playerName)
-    .then(user => ({
-      gender:    user?.gender ?? "female",
-      outfit:    user?.outfit ?? {},
-      skinColor: user?.skinColor ?? null,
-    }))
-    .catch(() => null);
-  appearanceCache.set(playerName, promise);
-  return promise;
-}
+import { fetchAppearance, drawThumbnail } from "../game/avatar/avatarThumbnail.js";
 
 export default function PlayerThumbnail({ playerName, gender: genderProp, outfit: outfitProp, skinColor: skinColorProp = null, size = 36 }) {
   const canvasRef = useRef(null);
@@ -54,16 +35,7 @@ export default function PlayerThumbnail({ playerName, gender: genderProp, outfit
       const px = size * dpr;
       canvas.width = px;
       canvas.height = px;
-      const ctx = canvas.getContext("2d");
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = "high";
-      ctx.clearRect(0, 0, px, px);
-      // Crop head+shoulders from front-facing idle pose (column 0)
-      ctx.drawImage(
-        baked,
-        CROP.sx, ROWS.idle.y + CROP.sy, CROP.sw, CROP.sh,
-        0, 0, px, px,
-      );
+      drawThumbnail(canvas.getContext("2d"), baked, px);
       setDrawnKey(currentKey);
     })().catch(() => {});
 

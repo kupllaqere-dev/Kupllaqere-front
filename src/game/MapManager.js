@@ -115,17 +115,20 @@ export const MAPS = {
     label:   "Farm",
     side:    "day",
     texture: "map-farm",
-    path:    "/assets/maps/Farm/Farm.png",
-    // Where the painted meadow meets the treeline, as a fraction of the
-    // height. The planters take their vanishing point from it.
-    horizon: 0.4,
+    // No artwork to load: the Farm is the inside of a wooden greenhouse,
+    // drawn in code by GreenhouseRoom (mounted in Game.jsx via `room`).
+    path:    null,
+    room:    "greenhouse",
     width:   worldWidth(3000, 1440), // 2250
     height:  WORLD_HEIGHT,
     colliders:    null,
     collidersKey: null,
     spawn:   { x: 0.5, y: 0.93 },
-    // Drives the 5x5 planter built by PlanterSystem (see Game.jsx).
+    // Drives the shared greenhouse shelf built by PlanterSystem (see Game.jsx).
     planter: true,
+    // The gardener NPC who sells Fertilizer and Protection Potions — see
+    // FarmVendor (mounted in Game.jsx).
+    vendor: true,
   },
 };
 

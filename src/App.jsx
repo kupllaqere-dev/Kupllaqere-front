@@ -467,6 +467,8 @@ function App() {
           onXpEarned={handleXpEarned}
           seedInventory={seedInventory}
           onSeedCountChange={handleSeedCountChange}
+          consumables={consumables}
+          onConsumablesChange={handleConsumablesChange}
           onBalancesChanged={handleBalancesChanged}
         />
         <HUD

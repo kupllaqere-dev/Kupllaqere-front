@@ -224,6 +224,22 @@ export default class SocketManager {
     this.socket.on("seeds:error", callback);
   }
 
+  // ── Shared Farm ─────────────────────────────────────
+  /** Someone sowed a plot on the Farm: the plot, as GET /api/farm lists it. */
+  onFarmPlot(callback) {
+    this.socket.on("farm:plot", callback);
+  }
+
+  /** A Farm plot emptied: { plotIndex, reason: "harvested" | "destroyed", by? }. */
+  onFarmCleared(callback) {
+    this.socket.on("farm:cleared", callback);
+  }
+
+  /** One of our own plants was destroyed: { plotIndex, seedId, by }. Sent wherever we are. */
+  onFarmDestroyed(callback) {
+    this.socket.on("farm:destroyed", callback);
+  }
+
   // ── Guestbook stickers ─────────────────────────────────────────
   /**
    * Join the realtime room for a profile's guestbook.
