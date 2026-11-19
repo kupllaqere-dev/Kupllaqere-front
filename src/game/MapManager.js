@@ -110,6 +110,23 @@ export const MAPS = {
     collidersKey: null,
     spawn:   { x: 0.5, y: 0.85 },
   },
+  mine: {
+    id:      "mine",
+    label:   "Mine",
+    side:    "night",
+    texture: "map-mine",
+    // Drawn in code by MineRoom (mounted in Game.jsx via `room`).
+    path:    null,
+    room:    "mine",
+    width:   worldWidth(3000, 1440), // 2250
+    height:  WORLD_HEIGHT,
+    colliders:    null,
+    collidersKey: null,
+    spawn:   { x: 0.5, y: 0.86 },
+    // AFK nectar mining — the server runs the sessions (fv-game-back/lib/mining.js)
+    // and Game.jsx shows MinePanel on any map carrying this flag.
+    mining:  true,
+  },
   farm: {
     id:      "farm",
     label:   "Farm",

@@ -166,6 +166,14 @@ const UseBtn = styled.button`
   transition: all 0.15s ease;
 
   &:hover { background: linear-gradient(180deg, #ad4fff, #7c2ada); }
+  &:disabled { opacity: 0.5; cursor: default; }
+`;
+
+const UseResult = styled.div`
+  padding: 0 20px 14px;
+  font-size: 12px;
+  font-weight: 700;
+  color: ${({ $error }) => ($error ? "#ff9b8a" : "#9fd58a")};
 `;
 
 const CloseBtn = styled.button`
@@ -196,6 +204,23 @@ export default function CollectiblesModal({
   onUseConsumable,
 }) {
   const [selected, setSelected] = useState(null);
+  // What the last USE said back — items whose effect runs on the server (the
+  // Miner's Tonic) resolve with a line to show, or reject with why not.
+  const [useResult, setUseResult] = useState(null);
+  const [using, setUsing] = useState(false);
+
+  const handleUse = async (id) => {
+    setUseResult(null);
+    setUsing(true);
+    try {
+      const text = await onUseConsumable?.(id);
+      if (text) setUseResult({ text });
+    } catch (err) {
+      setUseResult({ text: err.message || "That didn't work", error: true });
+    } finally {
+      setUsing(false);
+    }
+  };
 
   // One slot per kind held, stacked — a bagful of Sunflower seeds is one slot
   // reading "x12", not twelve slots. Consumables come first: they are bought
@@ -239,7 +264,7 @@ export default function CollectiblesModal({
                     ? "rgba(255, 205, 60, 0.7)"
                     : null
               }
-              onClick={() => setSelected(i)}
+              onClick={() => { setSelected(i); setUseResult(null); }}
               title={
                 item
                   ? item.kind === "seed"
@@ -270,7 +295,9 @@ export default function CollectiblesModal({
                 x{selectedItem.count} · {selectedItem.description}
               </FooterTag>
               {selectedItem.usable !== false && (
-                <UseBtn onClick={() => onUseConsumable?.(selectedItem.id)}>USE</UseBtn>
+                <UseBtn disabled={using} onClick={() => handleUse(selectedItem.id)}>
+                  {using ? "USING…" : "USE"}
+                </UseBtn>
               )}
             </>
           ) : filled === 0 ? (
@@ -279,6 +306,7 @@ export default function CollectiblesModal({
             "Select a slot to inspect it."
           )}
         </Footer>
+        {useResult && <UseResult $error={useResult.error}>{useResult.text}</UseResult>}
 
         <CloseBtn onClick={onClose}>&times;</CloseBtn>
       </Modal>

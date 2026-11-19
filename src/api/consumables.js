@@ -29,3 +29,21 @@ export async function purchaseConsumable(id) {
   }
   return res.json();
 }
+
+/**
+ * Spends one of `id` for an item whose effect the server applies (the Miner's
+ * Tonic, say). Resolves to { success, owned, ...effect } — for the tonic,
+ * `mining` is the cleared Mine state.
+ */
+export async function consumeItem(id) {
+  const res = await fetch(`${API}/api/consumables/use`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaders() },
+    body: JSON.stringify({ id }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.message || "Couldn't use that item");
+  }
+  return res.json();
+}

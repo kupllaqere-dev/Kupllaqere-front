@@ -17,6 +17,7 @@ import ChessInviteNotification from "./ChessInviteNotification";
 import { fetchUnreadCount } from "../api/mail";
 import { lookupUser } from "../api/auth";
 import { devGrant, devSpend } from "../api/dev";
+import { consumeItem } from "../api/consumables";
 
 const CHESS_IDLE = {
   phase: "idle",
@@ -342,11 +343,22 @@ function HUD({ onLogout, equipped, onEquip, onUnequip, onApplyLookBatch, playerN
 
   // Spending an item from the Collectibles bag. Each consumable's effect is
   // implemented here, keyed by the id in fv-game-back/lib/consumables.js.
-  const handleUseConsumable = useCallback((itemId) => {
-    if (itemId !== "name_change") return;
-    setShowCollectibles(false);
-    setRenaming(true);
-  }, []);
+  // May return a promise of a line for the bag to show (or reject with why not).
+  const handleUseConsumable = useCallback(async (itemId) => {
+    if (itemId === "name_change") {
+      setShowCollectibles(false);
+      setRenaming(true);
+      return null;
+    }
+    // Applied on the server: clears Mining Fatigue (fv-game-back/lib/mining.js).
+    // The Mine's panel updates itself from the socket push that follows.
+    if (itemId === "miner_tonic") {
+      const { owned } = await consumeItem(itemId);
+      onConsumablesChange?.(owned);
+      return "Mining Fatigue cleared — the Mine pays in full again.";
+    }
+    return null;
+  }, [onConsumablesChange]);
 
   // DEV buttons: top up a balance, or spend it through the same path a real
   // purchase would (fv-game-back/lib/vials.js) so the Nectar/Lis vials can be

@@ -224,6 +224,39 @@ export default class SocketManager {
     this.socket.on("seeds:error", callback);
   }
 
+  // ── The Mine ────────────────────────────────────────
+  /** Start an AFK mining session. Only honoured while standing in the Mine. */
+  startMining() {
+    this.socket.emit("mine:start");
+  }
+
+  stopMining() {
+    this.socket.emit("mine:stop");
+  }
+
+  /** Ask for the current mining state again (it is also pushed on entering the Mine). */
+  requestMineState() {
+    this.socket.emit("mine:sync");
+  }
+
+  /**
+   * Mining session + fatigue: { mining, stacks, stackExpiresInMs, yieldPct,
+   * nextStackInMs, nextPayoutInMs, nextPayout, sessionEarned, ... }. Every
+   * time is "ms from now" as of when the server sent it.
+   */
+  onMineState(callback) {
+    this.socket.on("mine:state", callback);
+  }
+
+  /** A mining payout landed: { amount, coins } — coins is the new balance. */
+  onMinePayout(callback) {
+    this.socket.on("mine:payout", callback);
+  }
+
+  onMineError(callback) {
+    this.socket.on("mine:error", callback);
+  }
+
   // ── Shared Farm ─────────────────────────────────────
   /** Someone sowed a plot on the Farm: the plot, as GET /api/farm lists it. */
   onFarmPlot(callback) {

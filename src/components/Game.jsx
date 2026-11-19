@@ -34,6 +34,9 @@ import SeedField from "../game/SeedField";
 import ShellSystem from "../game/ShellSystem";
 import RainSystem from "../game/RainSystem";
 import ShellMatchGame from "./ShellMatchGame";
+import MinePanel from "./MinePanel";
+import MineRoom from "../game/MineRoom";
+import { consumeItem } from "../api/consumables";
 import PlayerManager from "../game/PlayerManager";
 import MovementManager from "../game/MovementManager";
 import {
@@ -56,6 +59,11 @@ const FARM_BUFFS = [
 
 /** World y of the floor the Farm's shelf stands on; players walk below it. */
 const SHELF_BOTTOM = 880;
+
+// The Mine's back wall meets the floor here (world px); players walk below it.
+const MINE_FLOOR_Y = 600;
+// Clears Mining Fatigue — catalogue id in fv-game-back/lib/consumables.js.
+const MINER_TONIC = "miner_tonic";
 
 export default function Game({ user, onEquippedChange, onOutfitChange, onSkinColorChange, equipRef, unequipRef, applyLookBatchRef, changeMapRef, onSocketReady, onOnlinePlayersChange, onMapChange, onCoinsEarned, onXpEarned, seedInventory, onSeedCountChange, consumables, onConsumablesChange, onBalancesChanged }) {
   const gameRef = useRef(null);
@@ -114,6 +122,11 @@ export default function Game({ user, onEquippedChange, onOutfitChange, onSkinCol
   const shellRef = useRef(null);
   const rainRef = useRef(null);
   const [shellGameOpen, setShellGameOpen] = useState(false);
+  // The Mine: its scenery (which also draws the pick and payout floaters), and
+  // the server's latest mining state for the panel — null until it arrives.
+  const mineRoomRef = useRef(null);
+  const [onMine, setOnMine] = useState(false);
+  const [mineState, setMineState] = useState(null);
   // { index, x, y, fertilize, protect } — the plot the seed picker is open
   // for, and which buffs are switched on for it
   const [plantMenu, setPlantMenu] = useState(null);
@@ -205,6 +218,10 @@ export default function Game({ user, onEquippedChange, onOutfitChange, onSkinCol
     shellRef.current = null;
     rainRef.current?.destroy();
     rainRef.current = null;
+    mineRoomRef.current?.destroy();
+    mineRoomRef.current = null;
+    setOnMine(!!map.mining);
+    setMineState(null);
     setShellGameOpen(false);
     setPlantMenu(null);
     setPlotTarget(null);
@@ -230,6 +247,20 @@ export default function Game({ user, onEquippedChange, onOutfitChange, onSkinCol
 
     if (map.weather === "rain") {
       rainRef.current = new RainSystem(scene);
+    }
+
+    // The Mine: a tunnel drawn in code, walkable only on its floor. The server
+    // pushes the mining state on arrival; asking again covers a reconnect.
+    if (map.room === "mine") {
+      const floorY = MINE_FLOOR_Y;
+      mineRoomRef.current = new MineRoom(scene, { width: map.width, height: map.height, floorY });
+      worldRef.current.walkableZones = [[
+        [0, floorY + 60],
+        [map.width, floorY + 60],
+        [map.width, map.height],
+        [0, map.height],
+      ]];
+      socketRef.current?.requestMineState();
     }
 
     if (!map.planter) return;
@@ -376,6 +407,19 @@ export default function Game({ user, onEquippedChange, onOutfitChange, onSkinCol
         showToast({ text: `${by} destroyed your ${getSeed(seedId).name}!` }),
       );
 
+      // ── The Mine ─────────────────────────────────────
+      // The server runs the session; we just show it. Payouts are already
+      // banked when they arrive, so the balance is replaced, not added to.
+      socketManager.onMineState((state) => {
+        setMineState({ ...state, receivedAt: Date.now() });
+        mineRoomRef.current?.setMining(state.mining);
+      });
+      socketManager.onMinePayout(({ amount, coins }) => {
+        if (coins !== undefined) onBalancesChangedRef.current?.({ coins });
+        if (amount > 0) mineRoomRef.current?.showPayout(localPlayerRef.current?.sprite, amount);
+      });
+      socketManager.onMineError(({ message }) => showToast({ text: message }));
+
       const mp = new MultiplayerHandler(socketManager, {
         setChatMessages,
         setWhisperMessages,
@@ -509,6 +553,7 @@ export default function Game({ user, onEquippedChange, onOutfitChange, onSkinCol
           mp.localChatBubble.updatePosition(localP.sprite);
           playerMgr.interpolate(delta);
           for (const planter of plantersRef.current) planter.update();
+          mineRoomRef.current?.update(localP.sprite);
         });
 
         assetsLoaded = true;
@@ -529,6 +574,7 @@ export default function Game({ user, onEquippedChange, onOutfitChange, onSkinCol
       seedFieldRef.current = null;
       shellRef.current = null;
       rainRef.current = null;
+      mineRoomRef.current = null;
       socketManager?.disconnect();
       game?.destroy(true);
     };
@@ -990,6 +1036,22 @@ export default function Game({ user, onEquippedChange, onOutfitChange, onSkinCol
           onClose={() => setVendorShop(null)}
         />,
         document.body
+      )}
+      {onMine && (
+        <MinePanel
+          state={mineState}
+          tonic={(() => {
+            const item = consumables?.catalogue?.find((c) => c.id === MINER_TONIC);
+            return { name: item?.name, icon: item?.icon, count: consumables?.owned?.[MINER_TONIC] ?? 0 };
+          })()}
+          onStart={() => socketRef.current?.startMining()}
+          onStop={() => socketRef.current?.stopMining()}
+          onUseTonic={async () => {
+            const { owned, mining } = await consumeItem(MINER_TONIC);
+            onConsumablesChangeRef.current?.(owned);
+            if (mining) setMineState({ ...mining, receivedAt: Date.now() });
+          }}
+        />
       )}
       {shellGameOpen && createPortal(
         <ShellMatchGame
