@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import styled from "styled-components";
 import { getQuests, createQuest, saveQuest, deleteQuest, uploadQuestImage, removeQuestImage } from "../api/admin";
 import ImageSlot from "../components/ImageSlot";
-import * as U from "../components/editorUi";
+import * as Q from "./Quests.styles";
 
 /**
  * Quests: written here, played later. Each quest has a category, a starting
@@ -13,10 +12,10 @@ import * as U from "../components/editorUi";
  */
 
 const CATEGORIES = [
-  { key: "tutorial", label: "Tutorial" },
-  { key: "daily", label: "Daily" },
-  { key: "weekly", label: "Weekly" },
-  { key: "event", label: "Events" },
+  { key: "tutorial", label: "Tutorial", icon: "🎓" },
+  { key: "daily", label: "Daily", icon: "☀️" },
+  { key: "weekly", label: "Weekly", icon: "📅" },
+  { key: "event", label: "Events", icon: "🎉" },
 ];
 const CATEGORY_LABEL = Object.fromEntries(CATEGORIES.map((c) => [c.key, c.label]));
 
@@ -43,8 +42,10 @@ const blankQuest = (category = "tutorial") => ({
   end_decline: "",
   prerequisites: [],
   is_active: false,
-  portrait_url: null,
-  chatbox_url: null,
+  start_portrait_url: null,
+  start_chatbox_url: null,
+  end_portrait_url: null,
+  end_chatbox_url: null,
 });
 
 const fromQuest = (q) => ({
@@ -75,191 +76,50 @@ const objectivePayload = (o) =>
     ? { id: o.id, kind: "chain", hint: o.hint, steps: o.steps.filter((t) => !isBlankTask(t)).map(taskPayload) }
     : { kind: "single", hint: o.hint, ...taskPayload(o) };
 
-/** Single -> chain: what was there becomes step 1 (the hint stays with the objective). */
-const toChain = (o) => ({
-  ...o,
-  kind: "chain",
-  steps: o.steps.length ? o.steps : [isBlankTask(o) ? blankTask() : { ...taskPayloadless(o), id: newObjectiveId() }],
+/** A task's own fields — including its id and its conversation pictures, which travel with it. */
+const taskFields = (t) => ({
+  id: t.id,
+  type: t.type,
+  description: t.description,
+  amount: t.amount,
+  npc_id: t.npc_id,
+  npc_text: t.npc_text,
+  npc_portrait_url: t.npc_portrait_url,
+  npc_chatbox_url: t.npc_chatbox_url,
 });
+
+/** Single -> chain: what was there becomes step 1 (the hint stays with the objective). */
+const toChain = (o) => ({ ...o, id: newObjectiveId(), kind: "chain", steps: [taskFields(o)] });
 
 /** Chain -> single: its first step becomes the task. */
 const toSingle = (o) => {
   const first = o.steps.find((t) => !isBlankTask(t)) || blankTask();
-  return { ...o, ...taskPayloadless(first), kind: "single", steps: [] };
+  return { ...o, ...taskFields(first), kind: "single", steps: [] };
 };
 
-/** A task's own fields, without its id. */
-const taskPayloadless = (t) => ({
-  type: t.type, description: t.description, amount: t.amount, npc_id: t.npc_id, npc_text: t.npc_text,
-});
+// ── Conversation pictures ───────────────────────────────────
+// Each conversation with an NPC can have a "portrait" (behind the chat box)
+// and a "chatbox" picture. A conversation is "start" / "end" (the starting /
+// ending NPC) or a task id (an objective's or chain step's NPC).
 
-const Rail = styled.nav`
-  width: 190px;
-  flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  border-right: 1px solid #ffffff10;
-  padding-right: 12px;
-`;
+const SIDE_TARGETS = ["start", "end"];
+const tasksOf = (objectives) => objectives.flatMap((o) => (o.kind === "chain" ? o.steps : [o]));
+const pendingKey = (target, kind) => `${target}:${kind}`;
+const splitKey = (key) => [key.slice(0, key.lastIndexOf(":")), key.slice(key.lastIndexOf(":") + 1)];
 
-const Main = styled(U.EditorPane)`
-  display: flex;
-  flex-direction: column;
-`;
+/** A conversation's saved picture (null if none), or undefined when it has no NPC. */
+function savedImage(quest, target, kind) {
+  if (SIDE_TARGETS.includes(target)) return quest[`${target}_npc_id`] ? quest[`${target}_${kind}_url`] || null : undefined;
+  const task = tasksOf(quest.objectives || []).find((t) => t.id === target);
+  return task?.npc_id ? task[`npc_${kind}_url`] || null : undefined;
+}
 
-const Tabs = styled.div`
-  display: flex;
-  gap: 4px;
-  border-bottom: 1px solid #ffffff14;
-  margin-bottom: 6px;
-`;
-
-const Tab = styled.button`
-  padding: 10px 18px;
-  border: none;
-  border-bottom: 2px solid ${({ $active }) => ($active ? U.GOLD : "transparent")};
-  margin-bottom: -1px;
-  background: transparent;
-  color: ${({ $active }) => ($active ? "#fff" : "#888")};
-  font-size: 14px;
-  font-weight: 700;
-  cursor: pointer;
-  &:hover { color: #fff; }
-`;
-
-const QuestRow = styled.button`
-  width: 100%;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 4px 16px;
-  padding: 11px 10px;
-  border: none;
-  border-bottom: 1px solid #ffffff0c;
-  background: transparent;
-  text-align: left;
-  cursor: pointer;
-  opacity: ${({ $muted }) => ($muted ? 0.55 : 1)};
-  &:hover { background: rgba(255, 255, 255, 0.04); }
-
-  strong { color: #eee; font-size: 14px; font-weight: 700; }
-  span { color: #777; font-size: 12px; }
-  em { grid-row: span 2; align-self: center; font-style: normal; font-size: 11px; color: #777; }
-`;
-
-const BackLink = styled.button`
-  align-self: flex-start;
-  border: none;
-  background: none;
-  padding: 0;
-  margin-bottom: 10px;
-  color: #888;
-  font-size: 12px;
-  cursor: pointer;
-  &:hover { color: #fff; }
-`;
-
-const Columns = styled.div`
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 24px;
-  @media (max-width: 1100px) { grid-template-columns: 1fr; }
-`;
-
-const Objective = styled.div`
-  padding: 12px 0 14px;
-  & + & { border-top: 1px solid #ffffff10; }
-`;
-
-const ObjectiveHead = styled.div`
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 8px;
-  > span { font-size: 13px; font-weight: 700; color: #ddd; }
-`;
-
-const KindSwitch = styled.div`
-  display: inline-flex;
-  border: 1px solid #ffffff18;
-  border-radius: 7px;
-  overflow: hidden;
-  button {
-    padding: 4px 12px;
-    border: none;
-    background: transparent;
-    color: #888;
-    font-size: 12px;
-    font-weight: 600;
-    cursor: pointer;
-    &:hover { color: #ddd; }
-    &[aria-pressed="true"] { background: rgba(230, 185, 74, 0.15); color: ${U.GOLD}; }
-    & + button { border-left: 1px solid #ffffff18; }
-  }
-`;
-
-// A chain's steps, indented under it with a gold rule.
-const Steps = styled.div`
-  margin-top: 6px;
-  padding-left: 16px;
-  border-left: 2px solid rgba(230, 185, 74, 0.35);
-`;
-
-const Step = styled.div`
-  padding: 10px 0 12px;
-  & + & { border-top: 1px dashed #ffffff10; }
-  ${ObjectiveHead} > span { font-weight: 600; color: #bbb; }
-`;
-
-const Answers = styled.div`
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
-  margin-top: 10px;
-`;
-
-const Chips = styled.div`
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: 8px;
-`;
-
-const Chip = styled.span`
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 6px 4px 10px;
-  border-radius: 999px;
-  border: 1px solid rgba(230, 185, 74, 0.35);
-  background: rgba(230, 185, 74, 0.08);
-  color: #ddd;
-  font-size: 12px;
-  small { color: #888; }
-  button {
-    border: none;
-    background: none;
-    color: #888;
-    cursor: pointer;
-    font-size: 13px;
-    padding: 0 2px;
-    &:hover { color: #ff8a8a; }
-  }
-`;
-
-const Unsaved = styled.span`
-  font-size: 12px;
-  color: ${U.GOLD};
-`;
-
-const Footer = styled.div`
-  position: sticky;
-  bottom: 0;
-  margin-top: auto;
-  padding: 14px 0;
-  background: linear-gradient(to top, #18181d 70%, transparent);
-  border-top: 1px solid #ffffff10;
-`;
+/** The draft with one saved picture replaced. */
+function withImage(draft, target, kind, url) {
+  if (SIDE_TARGETS.includes(target)) return { ...draft, [`${target}_${kind}_url`]: url };
+  const set = (t) => (t.id === target ? { ...t, [`npc_${kind}_url`]: url } : t);
+  return { ...draft, objectives: draft.objectives.map((o) => (o.kind === "chain" ? { ...o, steps: o.steps.map(set) } : set(o))) };
+}
 
 export default function Quests() {
   const [quests, setQuests] = useState([]);
@@ -268,8 +128,8 @@ export default function Quests() {
   // "list" (Available quests) or "new" (New quest), from the rail.
   const [view, setView] = useState("list");
   const [draft, setDraft] = useState(null);
-  // Pictures chosen but not uploaded yet, per slot: { file, url }.
-  const [pending, setPending] = useState({ portrait: null, chatbox: null });
+  // Pictures chosen but not uploaded yet: { "<target>:<kind>": { file, url } }.
+  const [pending, setPending] = useState({});
   const [dirty, setDirty] = useState(false);
   const [error, setError] = useState(null);
   const [saved, setSaved] = useState(null);
@@ -290,9 +150,12 @@ export default function Quests() {
   }, []);
 
   useEffect(() => { load(); }, [load]);
-  useEffect(() => () => {
-    for (const p of Object.values(pending)) if (p) URL.revokeObjectURL(p.url);
-  }, [pending]);
+
+  const clearPending = () =>
+    setPending((p) => {
+      for (const v of Object.values(p)) URL.revokeObjectURL(v.url);
+      return {};
+    });
 
   const npcById = useMemo(() => new Map(npcs.map((n) => [n.id, n])), [npcs]);
   const questById = useMemo(() => new Map(quests.map((q) => [q.id, q])), [quests]);
@@ -307,7 +170,7 @@ export default function Quests() {
     if (!confirmLeave()) return false;
     setView(nextView);
     setDraft(quest ? fromQuest(quest) : nextView === "new" ? blankQuest(draft?.isNew ? draft.category : "tutorial") : null);
-    setPending({ portrait: null, chatbox: null });
+    clearPending();
     setDirty(false);
     setError(null);
     setSaved(null);
@@ -325,6 +188,19 @@ export default function Quests() {
   const setStep = (i, k, patch) =>
     setObjective(i, { steps: draft.objectives[i].steps.map((t, j) => (j === k ? { ...t, ...patch } : t)) });
 
+  // A new quest starts over with a blank form for the chosen type. An existing
+  // quest just moves to the other type, keeping what was written.
+  const switchCategory = (category) => {
+    if (category === draft.category) return;
+    if (!draft.isNew) { set({ category }); return; }
+    if (dirty && !window.confirm("Switch quest type? What you've written so far will be cleared.")) return;
+    setDraft(blankQuest(category));
+    clearPending();
+    setDirty(false);
+    setError(null);
+    setSaved(null);
+  };
+
   const switchKind = (i, kind) => {
     const o = draft.objectives[i];
     if (o.kind === kind) return;
@@ -335,14 +211,18 @@ export default function Quests() {
     setObjective(i, kind === "chain" ? toChain(o) : toSingle(o));
   };
 
-  const chooseFile = (slot, file) => {
+  const chooseFile = (target, kind, file) => {
     if (!file) return;
     if (!["image/png", "image/webp"].includes(file.type)) {
       setError("Only PNG or WebP images are supported.");
       return;
     }
     setError(null);
-    setPending((p) => ({ ...p, [slot]: { file, url: URL.createObjectURL(file) } }));
+    const key = pendingKey(target, kind);
+    setPending((p) => {
+      if (p[key]) URL.revokeObjectURL(p[key].url);
+      return { ...p, [key]: { file, url: URL.createObjectURL(file) } };
+    });
     setDirty(true);
   };
 
@@ -371,13 +251,16 @@ export default function Quests() {
       const prerequisites = quest.prerequisites;
       // It exists now: if an upload below fails, saving again must update it, not create another.
       if (draft.isNew) setDraft((d) => ({ ...d, id: quest.id, isNew: false }));
-      for (const slot of ["portrait", "chatbox"]) {
-        if (pending[slot]) ({ quest } = await uploadQuestImage(quest.id, slot, pending[slot].file));
+      for (const [key, p] of Object.entries(pending)) {
+        const [target, kind] = splitKey(key);
+        // Skip pictures whose conversation lost its NPC (or was removed) before saving.
+        if (savedImage(quest, target, kind) === undefined) continue;
+        ({ quest } = await uploadQuestImage(quest.id, target, kind, p.file));
       }
       await load();
       setDraft(fromQuest({ ...quest, prerequisites }));
       setView("list");
-      setPending({ portrait: null, chatbox: null });
+      clearPending();
       setDirty(false);
       setSaved(draft.isNew ? "Quest created." : "Saved.");
     } catch (e) {
@@ -387,15 +270,23 @@ export default function Quests() {
     }
   };
 
-  const COLUMN = { portrait: "portrait_url", chatbox: "chatbox_url" };
-  const dropImage = async (slot) => {
-    if (pending[slot]) { setPending((p) => ({ ...p, [slot]: null })); return; }
-    if (!draft[COLUMN[slot]]) return;
+  const dropImage = async (target, kind) => {
+    const key = pendingKey(target, kind);
+    if (pending[key]) {
+      setPending((p) => {
+        URL.revokeObjectURL(p[key].url);
+        const next = { ...p };
+        delete next[key];
+        return next;
+      });
+      return;
+    }
+    if (draft.isNew || !savedImage(draft, target, kind)) return;
     setBusy(true);
     try {
-      const { quest } = await removeQuestImage(draft.id, slot);
+      await removeQuestImage(draft.id, target, kind);
       await load();
-      setDraft((d) => ({ ...d, [COLUMN[slot]]: quest[COLUMN[slot]] }));
+      setDraft((d) => withImage(d, target, kind, null));
     } catch (e) {
       setError(e.message);
     } finally {
@@ -426,329 +317,411 @@ export default function Quests() {
   const npcName = (id) => npcById.get(id)?.name || null;
   const startNpc = npcById.get(draft?.start_npc_id);
   const endNpc = npcById.get(draft?.end_npc_id);
-  const portraitUrl = pending.portrait?.url || draft?.portrait_url || null;
-  const chatboxUrl = pending.chatbox?.url || draft?.chatbox_url || null;
-  const npcPortrait = startNpc?.portrait_url || startNpc?.image_url || null;
   const otherQuests = draft ? quests.filter((q) => q.id !== draft.id && !draft.prerequisites.includes(q.id)) : [];
 
-  const npcSelect = (value, onChange, noneLabel) => (
-    <U.Select value={value} onChange={(e) => onChange(e.target.value)}>
+
+  const npcSelect = (value, onChange, noneLabel, color) => (
+    <Q.Select $color={color} value={value} onChange={(e) => onChange(e.target.value)}>
       <option value="">{noneLabel}</option>
       {npcs.map((n) => (
         <option key={n.id} value={n.id}>{n.name}{n.title ? ` (${n.title})` : ""}{n.is_active ? "" : " — hidden"}</option>
       ))}
-    </U.Select>
+    </Q.Select>
   );
 
-  /** Type, what to do, amount, hint and NPC (+ what they say) — one task. */
-  const renderTask = (t, onChange) => {
+  /** The two pictures for one conversation with `npc`. */
+  const renderPictures = (target, npc) => {
+    const shown = (kind) => pending[pendingKey(target, kind)]?.url || savedImage(draft, target, kind) || null;
+    const npcPicture = npc.portrait_url || npc.image_url || null;
+    return (
+      <Q.Pictures>
+        <ImageSlot
+          title="🖼 NPC picture"
+          url={shown("portrait")}
+          fallback={npcPicture}
+          pending={!!pending[pendingKey(target, "portrait")]}
+          busy={busy}
+          onChoose={(file) => chooseFile(target, "portrait", file)}
+          onRemove={() => dropImage(target, "portrait")}
+          fallbackNote={`None: ${npc.name}'s own conversation picture is used${npcPicture ? " (faded here)" : ""}.`}
+          hint="Shown behind the chat box in this conversation."
+        />
+        <ImageSlot
+          title="💬 Chat box"
+          url={shown("chatbox")}
+          wide
+          pending={!!pending[pendingKey(target, "chatbox")]}
+          busy={busy}
+          onChoose={(file) => chooseFile(target, "chatbox", file)}
+          onRemove={() => dropImage(target, "chatbox")}
+          fallbackNote="None: the normal chat box is used."
+          hint="Artwork for the chat box in this conversation. A wide transparent PNG/WebP works best."
+        />
+      </Q.Pictures>
+    );
+  };
+
+  /** Type, what to do, amount and NPC (+ what they say) — one task. */
+  const renderTask = (t, onChange, color) => {
     const npc = npcById.get(t.npc_id);
     return (
-      <U.Grid $cols={6}>
-        <U.Field>Type
-          <U.Select value={t.type || ""} disabled>
+      <Q.Grid $cols={6}>
+        <Q.Field $span={2}>
+          <span>Type</span>
+          <Q.Select value={t.type || ""} disabled>
             <option value="">No types yet</option>
-          </U.Select>
-        </U.Field>
-        <U.Field $span={4}>What to do
-          <U.Input value={t.description} maxLength={200} onChange={(e) => onChange({ description: e.target.value })} />
-        </U.Field>
-        <U.Field>Amount
-          <U.Input type="number" min={1} max={100000} value={t.amount} onChange={(e) => onChange({ amount: e.target.value })} />
-        </U.Field>
-        <U.Field $span={2}>NPC
-          {npcSelect(t.npc_id, (id) => onChange({ npc_id: id }), "No NPC")}
-        </U.Field>
+          </Q.Select>
+        </Q.Field>
+        <Q.Field $span={3}>
+          <span>What to do</span>
+          <Q.Input $color={color} value={t.description} maxLength={200} onChange={(e) => onChange({ description: e.target.value })} />
+        </Q.Field>
+        <Q.Field>
+          <span>Amount</span>
+          <Q.Input $color={color} type="number" min={1} max={100000} value={t.amount} onChange={(e) => onChange({ amount: e.target.value })} />
+        </Q.Field>
+        <Q.Field $span={2}>
+          <span>NPC to visit</span>
+          {npcSelect(t.npc_id, (id) => onChange({ npc_id: id }), "No NPC", color)}
+        </Q.Field>
         {npc && (
-          <U.Field $span={6}>What {npc.name} says
-            <U.TextArea $rows={3} maxLength={1000} value={t.npc_text} onChange={(e) => onChange({ npc_text: e.target.value })} />
-          </U.Field>
+          <Q.Field $span={4} $color={color}>
+            <span>💬 What {npc.name} says</span>
+            <Q.TextArea $color={color} $rows={3} maxLength={1000} value={t.npc_text} onChange={(e) => onChange({ npc_text: e.target.value })} />
+          </Q.Field>
         )}
-      </U.Grid>
+        {npc && <div style={{ gridColumn: "span 6" }}>{renderPictures(t.id, npc)}</div>}
+      </Q.Grid>
     );
   };
 
   const renderList = () => (
     <>
       {quests.length === 0 && (
-        <U.Empty>
-          No quests yet.{" "}
-          <a href="#new" onClick={(e) => { e.preventDefault(); open(null, "new"); }} style={{ color: U.GOLD }}>Write the first one</a>.
-        </U.Empty>
+        <Q.Empty>
+          <p>No quests yet.</p>
+          <Q.Button $variant="primary" onClick={() => open(null, "new")}>+ Write the first one</Q.Button>
+        </Q.Empty>
       )}
-      {byCategory.filter((c) => c.quests.length).map((c) => (
-        <div key={c.key}>
-          <U.GroupLabel>{c.label} <span style={{ color: "#555" }}>({c.quests.length})</span></U.GroupLabel>
-          {c.quests.map((q) => {
-            const from = npcName(q.start_npc_id);
-            const to = npcName(q.end_npc_id);
-            return (
-              <QuestRow key={q.id} $muted={!q.is_active} onClick={() => open(q, "list")}>
-                <strong>{q.title}</strong>
-                <em>{q.is_active ? `Level ${q.min_level}+` : "Off"}</em>
-                <span>
-                  {from ? `Starts with ${from}` : "Starts in the quest list"}
-                  {" · "}{to ? `ends with ${to}` : "claimed in the quest list"}
-                  {" · "}{q.objectives.length} objective{q.objectives.length === 1 ? "" : "s"}
-                  {q.prerequisites.length > 0 && ` · needs ${q.prerequisites.length} quest${q.prerequisites.length === 1 ? "" : "s"}`}
-                </span>
-              </QuestRow>
-            );
-          })}
-        </div>
-      ))}
+      {byCategory.filter((c) => c.quests.length).map((c) => {
+        const color = Q.CATEGORY_COLOR[c.key];
+        return (
+          <Q.Group key={c.key}>
+            <Q.GroupHead $color={color}>
+              <h3>{c.icon} {c.label}</h3>
+              <span>{c.quests.length} quest{c.quests.length === 1 ? "" : "s"}</span>
+            </Q.GroupHead>
+            {c.quests.map((q) => {
+              const from = npcName(q.start_npc_id);
+              const to = npcName(q.end_npc_id);
+              return (
+                <Q.QuestRow key={q.id} $color={color} $muted={!q.is_active} onClick={() => open(q, "list")}>
+                  <div>
+                    <strong>{q.title}</strong>
+                    <Q.Meta>
+                      <span>▶ {from || "Quest list"}</span>
+                      <span>🏁 {to || "Quest list"}</span>
+                      <span>🎯 {q.objectives.length} objective{q.objectives.length === 1 ? "" : "s"}</span>
+                      <span>⭐ Level {q.min_level}+</span>
+                      {q.prerequisites.length > 0 && <span>🔒 Needs {q.prerequisites.length} quest{q.prerequisites.length === 1 ? "" : "s"}</span>}
+                    </Q.Meta>
+                  </div>
+                  {q.is_active ? <Q.Badge $color={Q.GREEN}>Active</Q.Badge> : <Q.Badge $color="#8a8a96">Draft</Q.Badge>}
+                </Q.QuestRow>
+              );
+            })}
+          </Q.Group>
+        );
+      })}
     </>
   );
 
-  const renderEditor = () => (
-    <>
-      {!draft.isNew && <BackLink onClick={() => open(null, "list")}>← All quests</BackLink>}
+  const SIDES = [
+    {
+      side: "start",
+      icon: "▶",
+      label: "Starting NPC",
+      color: Q.GREEN,
+      none: "No starting NPC",
+      noneNote: "The quest just shows in the quest list.",
+      npc: startNpc,
+      says: "says when offering the quest",
+    },
+    {
+      side: "end",
+      icon: "🏁",
+      label: "Ending NPC",
+      color: Q.ORANGE,
+      none: "No ending NPC",
+      noneNote: "The rewards are claimed from the quest list.",
+      npc: endNpc,
+      says: "says when you come back",
+    },
+  ];
 
-      <Tabs>
-        {CATEGORIES.map((c) => (
-          <Tab key={c.key} $active={draft.category === c.key} onClick={() => set({ category: c.key })}>{c.label}</Tab>
-        ))}
-      </Tabs>
+  const renderEditor = () => {
+    const catColor = Q.CATEGORY_COLOR[draft.category];
+    return (
+      <>
+        {!draft.isNew && <Q.BackLink onClick={() => open(null, "list")}>← All quests</Q.BackLink>}
 
-      {error && <U.ErrMsg style={{ marginTop: 10 }}>{error}</U.ErrMsg>}
+        <Q.EditorTitle>
+          <h3>{draft.isNew ? "New quest" : draft.title || "Untitled quest"}</h3>
+          <Q.Badge $color={catColor}>{CATEGORY_LABEL[draft.category]}</Q.Badge>
+          {draft.is_active ? <Q.Badge $color={Q.GREEN}>Active</Q.Badge> : <Q.Badge $color="#8a8a96">Draft</Q.Badge>}
+        </Q.EditorTitle>
 
-      <U.Section>
-        <U.SectionTitle>Quest</U.SectionTitle>
-        <U.Grid $cols={4}>
-          <U.Field $span={3}>Title
-            <U.Input value={draft.title} maxLength={80} onChange={(e) => set({ title: e.target.value })} />
-          </U.Field>
-          <U.Field>&nbsp;
-            <U.Check title="Ready to be given to players once quests are in the game">
-              <input type="checkbox" checked={draft.is_active} onChange={(e) => set({ is_active: e.target.checked })} /> Active
-            </U.Check>
-          </U.Field>
-        </U.Grid>
-      </U.Section>
+        <Q.CategoryPicker>
+          {CATEGORIES.map((c) => (
+            <Q.CategoryButton
+              key={c.key}
+              $color={Q.CATEGORY_COLOR[c.key]}
+              $active={draft.category === c.key}
+              onClick={() => switchCategory(c.key)}
+            >
+              <span>{c.icon}</span>{c.label}
+            </Q.CategoryButton>
+          ))}
+        </Q.CategoryPicker>
 
-      <U.Section>
-        <U.SectionTitle>Start and finish</U.SectionTitle>
-        <Columns>
-          {[
-            {
-              side: "start",
-              label: "Starting NPC",
-              none: "No starting NPC",
-              noneNote: "The quest just shows in the quest list.",
-              npc: startNpc,
-              saysLabel: "says when offering the quest",
-            },
-            {
-              side: "end",
-              label: "Ending NPC",
-              none: "No ending NPC",
-              noneNote: "The rewards are claimed from the quest list.",
-              npc: endNpc,
-              saysLabel: "says when you come back",
-            },
-          ].map(({ side, label, none, noneNote, npc, saysLabel }) => (
-            <div key={side}>
-              <U.Field>{label}
-                {npcSelect(draft[`${side}_npc_id`], (id) => set({ [`${side}_npc_id`]: id }), none)}
-              </U.Field>
-              {!npc ? (
-                <U.Hint style={{ marginTop: 8 }}>{noneNote}</U.Hint>
+        {error && <Q.ErrorBox>{error}</Q.ErrorBox>}
+
+        <Q.Panel $color={Q.GOLD}>
+          <Q.PanelHead>
+            <Q.PanelIcon $color={Q.GOLD}>📜</Q.PanelIcon>
+            <div><h3>Quest</h3><p>The name players see.</p></div>
+          </Q.PanelHead>
+          <Q.Grid $cols={4}>
+            <Q.Field $span={3}>
+              <span>Title</span>
+              <Q.Input value={draft.title} maxLength={80} onChange={(e) => set({ title: e.target.value })} />
+            </Q.Field>
+            <Q.Field as="div">
+              <span>Status</span>
+              <Q.Toggle $on={draft.is_active} title="Ready to be given to players once quests are in the game" style={{ minHeight: 44 }}>
+                <input type="checkbox" checked={draft.is_active} onChange={(e) => set({ is_active: e.target.checked })} />
+                <i />
+                {draft.is_active ? "Active" : "Draft"}
+              </Q.Toggle>
+            </Q.Field>
+          </Q.Grid>
+        </Q.Panel>
+
+        <Q.Panel $color={Q.TEAL}>
+          <Q.PanelHead>
+            <Q.PanelIcon $color={Q.TEAL}>🧝</Q.PanelIcon>
+            <div><h3>Start and finish</h3><p>Who gives the quest and who you hand it in to. Both are optional.</p></div>
+          </Q.PanelHead>
+          <Q.Columns>
+            {SIDES.map(({ side, icon, label, color, none, noneNote, npc, says }) => (
+              <Q.Side key={side} $color={color}>
+                <Q.SideHead $color={color}>{icon} {label}</Q.SideHead>
+                {npcSelect(draft[`${side}_npc_id`], (id) => set({ [`${side}_npc_id`]: id }), none, color)}
+                {!npc ? (
+                  <Q.Note $color={color}>ℹ️ <span>{noneNote}</span></Q.Note>
+                ) : (
+                  <>
+                    <Q.Field $color={color}>
+                      <span>💬 What {npc.name} {says}</span>
+                      <Q.TextArea
+                        $color={color}
+                        $rows={4}
+                        maxLength={1000}
+                        value={draft[`${side}_text`]}
+                        onChange={(e) => set({ [`${side}_text`]: e.target.value })}
+                      />
+                    </Q.Field>
+                    <Q.Answers>
+                      <Q.Field $color={Q.GREEN}>
+                        <span>✔ Positive answer</span>
+                        <Q.Input $color={Q.GREEN} value={draft[`${side}_accept`]} maxLength={60} onChange={(e) => set({ [`${side}_accept`]: e.target.value })} />
+                      </Q.Field>
+                      <Q.Field $color={Q.RED}>
+                        <span>✖ Negative answer</span>
+                        <Q.Input $color={Q.RED} value={draft[`${side}_decline`]} maxLength={60} onChange={(e) => set({ [`${side}_decline`]: e.target.value })} />
+                      </Q.Field>
+                    </Q.Answers>
+                    {renderPictures(side, npc)}
+                  </>
+                )}
+              </Q.Side>
+            ))}
+          </Q.Columns>
+          {npcs.length === 0 && <Q.Note $color={Q.ORANGE} style={{ marginTop: 14 }}>⚠️ No NPCs yet — add some in the NPCs tab first.</Q.Note>}
+        </Q.Panel>
+
+        <Q.Panel $color={Q.ORANGE}>
+          <Q.PanelHead>
+            <Q.PanelIcon $color={Q.ORANGE}>🔒</Q.PanelIcon>
+            <div><h3>Requirements</h3><p>What a player needs before they can get this quest.</p></div>
+          </Q.PanelHead>
+          <Q.Grid $cols={4}>
+            <Q.Field>
+              <span>⭐ Required level</span>
+              <Q.Input $color={Q.ORANGE} type="number" min={1} max={999} value={draft.min_level} onChange={(e) => set({ min_level: e.target.value })} />
+            </Q.Field>
+            <Q.Field as="div" $span={3}>
+              <span>📋 Quests that must be finished first</span>
+              <div>
+                {draft.prerequisites.length > 0 && (
+                  <Q.Chips>
+                    {draft.prerequisites.map((id) => {
+                      const q = questById.get(id);
+                      const color = q ? Q.CATEGORY_COLOR[q.category] : Q.RED;
+                      return (
+                        <Q.Chip key={id} $color={color}>
+                          {q?.title || "Deleted quest"} {q && <small>{CATEGORY_LABEL[q.category]}</small>}
+                          <button title="Remove" onClick={() => set({ prerequisites: draft.prerequisites.filter((p) => p !== id) })}>✕</button>
+                        </Q.Chip>
+                      );
+                    })}
+                  </Q.Chips>
+                )}
+                <Q.Select
+                  $color={Q.ORANGE}
+                  value=""
+                  disabled={otherQuests.length === 0}
+                  onChange={(e) => e.target.value && set({ prerequisites: [...draft.prerequisites, e.target.value] })}
+                >
+                  <option value="">{otherQuests.length ? "+ Add a required quest…" : "No other quests to require"}</option>
+                  {CATEGORIES.map((c) => {
+                    const list = otherQuests.filter((q) => q.category === c.key);
+                    return list.length ? (
+                      <optgroup key={c.key} label={c.label}>
+                        {list.map((q) => <option key={q.id} value={q.id}>{q.title}</option>)}
+                      </optgroup>
+                    ) : null;
+                  })}
+                </Q.Select>
+              </div>
+            </Q.Field>
+          </Q.Grid>
+        </Q.Panel>
+
+        <Q.Panel $color={Q.BLUE}>
+          <Q.PanelHead>
+            <Q.PanelIcon $color={Q.BLUE}>🎯</Q.PanelIcon>
+            <div><h3>Objectives</h3><p>Done in order, top to bottom. Types aren&apos;t set up yet — describe what to do for now.</p></div>
+          </Q.PanelHead>
+
+          {draft.objectives.map((o, i) => (
+            <Q.Objective key={o.id}>
+              <Q.ObjectiveHead>
+                <Q.Num $color={o.kind === "chain" ? Q.TEAL : Q.BLUE}>{i + 1}</Q.Num>
+                <h4>Objective {i + 1}</h4>
+                <Q.KindSwitch role="group" aria-label="Objective kind">
+                  <button type="button" data-kind="single" aria-pressed={o.kind === "single"} onClick={() => switchKind(i, "single")}>Single</button>
+                  <button type="button" data-kind="chain" aria-pressed={o.kind === "chain"} onClick={() => switchKind(i, "chain")}>⛓ Chain</button>
+                </Q.KindSwitch>
+                <Q.Button
+                  $variant="danger"
+                  $small
+                  style={{ marginLeft: "auto" }}
+                  disabled={draft.objectives.length === 1 && isBlankObjective(o)}
+                  onClick={() => set({ objectives: draft.objectives.length === 1 ? [blankObjective()] : draft.objectives.filter((_, j) => j !== i) })}
+                >
+                  🗑 Remove
+                </Q.Button>
+              </Q.ObjectiveHead>
+
+              <Q.Field style={{ marginBottom: 14 }}>
+                <span>💡 Hint</span>
+                <small>Shown under the quest title in the quest list while this objective is the current one.</small>
+                <Q.Input $color={Q.BLUE} value={o.hint} maxLength={300} onChange={(e) => setObjective(i, { hint: e.target.value })} />
+              </Q.Field>
+
+              {o.kind === "single" ? (
+                renderTask(o, (patch) => setObjective(i, patch), Q.BLUE)
               ) : (
                 <>
-                  <U.Field style={{ marginTop: 10 }}>What {npc.name} {saysLabel}
-                    <U.TextArea
-                      $rows={4}
-                      maxLength={1000}
-                      value={draft[`${side}_text`]}
-                      onChange={(e) => set({ [`${side}_text`]: e.target.value })}
-                    />
-                  </U.Field>
-                  <Answers>
-                    <U.Field>Positive answer
-                      <U.Input value={draft[`${side}_accept`]} maxLength={60} onChange={(e) => set({ [`${side}_accept`]: e.target.value })} />
-                    </U.Field>
-                    <U.Field>Negative answer
-                      <U.Input value={draft[`${side}_decline`]} maxLength={60} onChange={(e) => set({ [`${side}_decline`]: e.target.value })} />
-                    </U.Field>
-                  </Answers>
+                  <Q.Note $color={Q.TEAL}>⛓ <span>Every step must be done, in order, before the next objective unlocks.</span></Q.Note>
+                  <Q.Steps>
+                    {o.steps.map((t, k) => (
+                      <Q.Step key={t.id}>
+                        <Q.ObjectiveHead style={{ marginBottom: 12 }}>
+                          <Q.Num $small $color={Q.TEAL}>{k + 1}</Q.Num>
+                          <h4 style={{ fontSize: 15 }}>Step {k + 1}</h4>
+                          <Q.Button
+                            $variant="ghost"
+                            $small
+                            style={{ marginLeft: "auto" }}
+                            disabled={o.steps.length === 1}
+                            onClick={() => setObjective(i, { steps: o.steps.filter((_, j) => j !== k) })}
+                          >
+                            ✕ Remove step
+                          </Q.Button>
+                        </Q.ObjectiveHead>
+                        {renderTask(t, (patch) => setStep(i, k, patch), Q.TEAL)}
+                      </Q.Step>
+                    ))}
+                    <Q.AddButton
+                      $color={Q.TEAL}
+                      style={{ marginTop: 0 }}
+                      disabled={o.steps.length >= 20}
+                      onClick={() => setObjective(i, { steps: [...o.steps, blankTask()] })}
+                    >
+                      + Add step
+                    </Q.AddButton>
+                  </Q.Steps>
                 </>
               )}
-            </div>
+            </Q.Objective>
           ))}
-        </Columns>
-        {npcs.length === 0 && <U.Hint style={{ marginTop: 8 }}>No NPCs yet — add some in the NPCs tab first.</U.Hint>}
-      </U.Section>
 
-      <U.Section>
-        <U.SectionTitle>Requirements</U.SectionTitle>
-        <U.Grid $cols={4}>
-          <U.Field>Required level
-            <U.Input type="number" min={1} max={999} value={draft.min_level} onChange={(e) => set({ min_level: e.target.value })} />
-          </U.Field>
-          <U.Field as="div" $span={3}>Quests that must be finished first
-            <div>
-              {draft.prerequisites.length > 0 && (
-                <Chips>
-                  {draft.prerequisites.map((id) => {
-                    const q = questById.get(id);
-                    return (
-                      <Chip key={id}>
-                        {q?.title || "Deleted quest"} {q && <small>{CATEGORY_LABEL[q.category]}</small>}
-                        <button title="Remove" onClick={() => set({ prerequisites: draft.prerequisites.filter((p) => p !== id) })}>✕</button>
-                      </Chip>
-                    );
-                  })}
-                </Chips>
-              )}
-              <U.Select
-                value=""
-                disabled={otherQuests.length === 0}
-                onChange={(e) => e.target.value && set({ prerequisites: [...draft.prerequisites, e.target.value] })}
-              >
-                <option value="">{otherQuests.length ? "+ Add a required quest…" : "No other quests to require"}</option>
-                {CATEGORIES.map((c) => {
-                  const list = otherQuests.filter((q) => q.category === c.key);
-                  return list.length ? (
-                    <optgroup key={c.key} label={c.label}>
-                      {list.map((q) => <option key={q.id} value={q.id}>{q.title}</option>)}
-                    </optgroup>
-                  ) : null;
-                })}
-              </U.Select>
-            </div>
-          </U.Field>
-        </U.Grid>
-      </U.Section>
+          <Q.AddButton
+            $color={Q.BLUE}
+            disabled={draft.objectives.length >= 20}
+            onClick={() => set({ objectives: [...draft.objectives, blankObjective()] })}
+          >
+            + Add objective
+          </Q.AddButton>
+        </Q.Panel>
 
-      <U.Section>
-        <U.SectionTitle>
-          Objectives
-          <U.Btn onClick={() => set({ objectives: [...draft.objectives, blankObjective()] })} disabled={draft.objectives.length >= 20}>+ Add objective</U.Btn>
-        </U.SectionTitle>
-        <U.Hint style={{ marginBottom: 6 }}>Objective types aren't set up yet — for now, describe what the player has to do.</U.Hint>
-        {draft.objectives.map((o, i) => (
-          <Objective key={o.id}>
-            <ObjectiveHead>
-              <span>Objective {i + 1}</span>
-              <KindSwitch role="group" aria-label="Objective kind">
-                <button type="button" aria-pressed={o.kind === "single"} onClick={() => switchKind(i, "single")}>Single</button>
-                <button type="button" aria-pressed={o.kind === "chain"} onClick={() => switchKind(i, "chain")}>Chain</button>
-              </KindSwitch>
-              <U.Btn
-                $danger
-                title="Remove objective"
-                style={{ marginLeft: "auto" }}
-                disabled={draft.objectives.length === 1 && isBlankObjective(o)}
-                onClick={() => set({ objectives: draft.objectives.length === 1 ? [blankObjective()] : draft.objectives.filter((_, j) => j !== i) })}
-              >
-                ✕
-              </U.Btn>
-            </ObjectiveHead>
-
-            <U.Field style={{ marginBottom: 10 }}>Hint — shown under the quest title in the quest list
-              <U.Input value={o.hint} maxLength={300} onChange={(e) => setObjective(i, { hint: e.target.value })} />
-            </U.Field>
-
-            {o.kind === "single" ? (
-              renderTask(o, (patch) => setObjective(i, patch))
-            ) : (
-              <>
-                <U.Hint style={{ margin: "4px 0 2px" }}>Every step must be done, in order, before the next objective unlocks.</U.Hint>
-                <Steps>
-                  {o.steps.map((t, k) => (
-                    <Step key={t.id}>
-                      <ObjectiveHead>
-                        <span>Step {k + 1}</span>
-                        <U.Btn
-                          $danger
-                          title="Remove step"
-                          style={{ marginLeft: "auto" }}
-                          disabled={o.steps.length === 1}
-                          onClick={() => setObjective(i, { steps: o.steps.filter((_, j) => j !== k) })}
-                        >
-                          ✕
-                        </U.Btn>
-                      </ObjectiveHead>
-                      {renderTask(t, (patch) => setStep(i, k, patch))}
-                    </Step>
-                  ))}
-                  <U.Btn
-                    style={{ marginTop: 10 }}
-                    disabled={o.steps.length >= 20}
-                    onClick={() => setObjective(i, { steps: [...o.steps, blankTask()] })}
-                  >
-                    + Add step
-                  </U.Btn>
-                </Steps>
-              </>
-            )}
-          </Objective>
-        ))}
-      </U.Section>
-
-      <U.Section>
-        <U.SectionTitle>Conversation pictures</U.SectionTitle>
-        <Columns>
-          <ImageSlot
-            title="NPC picture"
-            url={portraitUrl}
-            fallback={npcPortrait}
-            pending={!!pending.portrait}
-            busy={busy}
-            onChoose={(file) => chooseFile("portrait", file)}
-            onRemove={() => dropImage("portrait")}
-            fallbackNote={startNpc ? `None: ${startNpc.name}'s own conversation picture is used${npcPortrait ? " (faded here)" : ""}.` : "None: the NPC's own conversation picture is used."}
-            hint="Shown behind the chat box in this quest's conversations — e.g. the NPC looking worried, or holding something."
-          />
-          <ImageSlot
-            title="Chat box"
-            url={chatboxUrl}
-            wide
-            pending={!!pending.chatbox}
-            busy={busy}
-            onChoose={(file) => chooseFile("chatbox", file)}
-            onRemove={() => dropImage("chatbox")}
-            fallbackNote="None: the normal chat box is used."
-            hint="Artwork for the chat box itself in this quest's conversations. A wide transparent PNG/WebP works best."
-          />
-        </Columns>
-      </U.Section>
-
-      <Footer>
-        <U.Actions>
-          <U.Btn $primary disabled={busy || !draft.title.trim()} onClick={save}>
-            {busy ? "Saving…" : draft.isNew ? "Create quest" : "Save changes"}
-          </U.Btn>
-          {!draft.isNew && <U.Btn $danger disabled={busy} onClick={remove}>Delete quest</U.Btn>}
-          {dirty && !busy && <Unsaved>Unsaved changes</Unsaved>}
-          {saved && <U.OkMsg>{saved}</U.OkMsg>}
-        </U.Actions>
-      </Footer>
-    </>
-  );
+        <Q.Footer>
+          <Q.Button $variant="primary" disabled={busy || !draft.title.trim()} onClick={save}>
+            {busy ? "Saving…" : draft.isNew ? "✔ Create quest" : "✔ Save changes"}
+          </Q.Button>
+          {!draft.isNew && <Q.Button $variant="danger" disabled={busy} onClick={remove}>🗑 Delete quest</Q.Button>}
+          {dirty && !busy && <Q.Status $color={Q.GOLD}>● Unsaved changes</Q.Status>}
+          {saved && <Q.Status $color={Q.GREEN}>✔ {saved}</Q.Status>}
+          {!draft.title.trim() && <Q.Status $color="#888">Give the quest a title to save it.</Q.Status>}
+        </Q.Footer>
+      </>
+    );
+  };
 
   return (
-    <U.Page>
-      <U.Header>
-        <U.PageTitle>Quests <U.Count>({quests.length})</U.Count></U.PageTitle>
-      </U.Header>
+    <Q.Page>
+      <Q.PageHead>
+        <h2>📜 Quests</h2>
+        <span>{quests.length} total</span>
+      </Q.PageHead>
 
-      {!loaded && <U.Empty>Loading…</U.Empty>}
-      {loaded && !draft && error && <U.ErrMsg>{error}</U.ErrMsg>}
+      {!loaded && <Q.Empty>Loading…</Q.Empty>}
+      {loaded && !draft && error && <Q.ErrorBox>{error}</Q.ErrorBox>}
 
       {loaded && (
-        <U.Split>
-          <Rail>
-            <U.ListItem $active={view === "list"} onClick={() => open(null, "list")}>
-              Available quests <small>{quests.length}</small>
-            </U.ListItem>
-            <U.ListItem $active={view === "new"} onClick={() => view !== "new" && open(null, "new")}>
-              + New quest
-            </U.ListItem>
-          </Rail>
-          <Main>{draft ? renderEditor() : renderList()}</Main>
-        </U.Split>
+        <Q.Split>
+          <Q.Rail>
+            <Q.RailItem $active={view === "list"} onClick={() => open(null, "list")}>
+              📚 Available quests <b>{quests.length}</b>
+            </Q.RailItem>
+            <Q.RailItem $active={view === "new"} onClick={() => view !== "new" && open(null, "new")}>
+              ✨ New quest
+            </Q.RailItem>
+            <Q.RailCounts>
+              {byCategory.map((c) => (
+                <div key={c.key}>
+                  <Q.Dot $color={Q.CATEGORY_COLOR[c.key]} />
+                  {c.label}
+                  <b>{c.quests.length}</b>
+                </div>
+              ))}
+            </Q.RailCounts>
+          </Q.Rail>
+          <Q.Main>{draft ? renderEditor() : renderList()}</Q.Main>
+        </Q.Split>
       )}
-    </U.Page>
+    </Q.Page>
   );
 }

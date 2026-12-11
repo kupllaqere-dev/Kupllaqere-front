@@ -1,19 +1,66 @@
 const BASE = import.meta.env.VITE_API_URL;
 const TOKEN_KEY = "fv_admin_token";
+const REFRESH_KEY = "fv_admin_refresh_token";
 
 export const getToken = () => localStorage.getItem(TOKEN_KEY);
 
-async function request(path, options = {}) {
-  const token = getToken();
+// Access tokens expire after about an hour, so a 401 is answered by trading the
+// refresh token for a new session and retrying once. Refresh tokens are
+// single-use: concurrent 401s share one refresh instead of racing to spend it.
+let refreshing = null;
+
+function refreshSession() {
+  if (!refreshing) {
+    refreshing = (async () => {
+      const refreshToken = localStorage.getItem(REFRESH_KEY);
+      if (!refreshToken) return false;
+      try {
+        const res = await fetch(`${BASE}/api/auth/refresh`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ refreshToken }),
+        });
+        if (!res.ok) return false;
+        const data = await res.json();
+        localStorage.setItem(TOKEN_KEY, data.token);
+        localStorage.setItem(REFRESH_KEY, data.refreshToken);
+        return true;
+      } catch {
+        return false;
+      }
+    })().finally(() => {
+      refreshing = null;
+    });
+  }
+  return refreshing;
+}
+
+function send(path, options) {
   const isFormData = options.body instanceof FormData;
-  const res = await fetch(`${BASE}${path}`, {
+  return fetch(`${BASE}${path}`, {
     ...options,
     headers: {
       ...(!isFormData ? { "Content-Type": "application/json" } : {}),
-      Authorization: `Bearer ${token}`,
+      Authorization: `Bearer ${getToken()}`,
       ...options.headers,
     },
   });
+}
+
+async function request(path, options = {}) {
+  let res = await send(path, options);
+  if (res.status === 401) {
+    if (await refreshSession()) {
+      res = await send(path, options);
+    }
+    if (res.status === 401) {
+      // The session can't be renewed: back to the login screen rather than
+      // leaving every page failing with "Invalid token."
+      adminLogout();
+      window.location.replace("/login");
+      throw new Error("Your session has expired. Please log in again.");
+    }
+  }
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     throw new Error(err.message || `HTTP ${res.status}`);
@@ -35,11 +82,13 @@ export async function adminLogin(email, password) {
   const userRoles = data.user?.roles ?? [data.user?.role];
   if (!userRoles.includes("admin")) throw new Error("This account does not have admin access.");
   localStorage.setItem(TOKEN_KEY, data.token);
+  localStorage.setItem(REFRESH_KEY, data.refreshToken);
   return data;
 }
 
 export function adminLogout() {
   localStorage.removeItem(TOKEN_KEY);
+  localStorage.removeItem(REFRESH_KEY);
 }
 
 // Stats
@@ -112,11 +161,15 @@ export const saveQuest = (id, data) =>
   request(`/api/admin/quests/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(data) });
 export const deleteQuest = (id) =>
   request(`/api/admin/quests/${encodeURIComponent(id)}`, { method: "DELETE" });
-/** slot: "portrait" (behind the chat box) or "chatbox" (the chat box artwork). */
-export const uploadQuestImage = (id, slot, file) => {
+/**
+ * A picture for one conversation of a quest. target: "start" / "end" (the
+ * starting / ending NPC) or an objective's / chain step's id; kind:
+ * "portrait" (behind the chat box) or "chatbox" (the chat box artwork).
+ */
+export const uploadQuestImage = (id, target, kind, file) => {
   const form = new FormData();
   form.append("image", file);
-  return request(`/api/admin/quests/${encodeURIComponent(id)}/image/${slot}`, { method: "POST", body: form });
+  return request(`/api/admin/quests/${encodeURIComponent(id)}/image/${encodeURIComponent(target)}/${kind}`, { method: "POST", body: form });
 };
-export const removeQuestImage = (id, slot) =>
-  request(`/api/admin/quests/${encodeURIComponent(id)}/image/${slot}`, { method: "DELETE" });
+export const removeQuestImage = (id, target, kind) =>
+  request(`/api/admin/quests/${encodeURIComponent(id)}/image/${encodeURIComponent(target)}/${kind}`, { method: "DELETE" });

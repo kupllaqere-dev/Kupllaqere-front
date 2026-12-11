@@ -58,6 +58,11 @@ function App() {
   const [gameSocket, setGameSocket] = useState(null);
   const [onlinePlayers, setOnlinePlayers] = useState([]);
   const [kickMessage, setKickMessage] = useState(null);
+  // A user restored from localStorage isn't trusted until the Supabase session
+  // behind it has been checked (and refreshed if its access token expired).
+  // Until then the world isn't mounted, so nothing joins the socket or calls
+  // the API with a stale fv_token.
+  const [sessionChecked, setSessionChecked] = useState(false);
   const [currentMap, setCurrentMap] = useState(DEFAULT_MAP);
   // Seeds picked up in the Garden, as { seedId: count }. The server is the
   // authority; this mirrors it so the HUD and the planter can read it without
@@ -116,14 +121,28 @@ function App() {
     // On /auth/* the AuthFlow screen owns the URL and the session it carries.
     if (handlingAuthLink) return;
 
-    supabase.auth.getSession().then(async ({ data: { session } }) => {
+    supabase.auth.getSession().then(async ({ data: { session }, error }) => {
       if (window.location.href.includes("#")) {
         window.history.replaceState(null, "", window.location.pathname);
       }
-      if (!session) return;
+      if (!session) {
+        // A network blip while refreshing leaves the stored session in place,
+        // so keep the player and let the client retry. Anything else means the
+        // session is gone (e.g. its refresh token was revoked): the stored
+        // user would spawn but the server would treat them as a guest.
+        if (user && error?.name !== "AuthRetryableFetchError") {
+          localStorage.removeItem("fv_user");
+          localStorage.removeItem("fv_token");
+          setUser(null);
+          setKickMessage("Your session has expired. Please log in again.");
+        }
+        setSessionChecked(true);
+        return;
+      }
       if (user) {
         // Token may be stale — refresh it from the current Supabase session
         localStorage.setItem("fv_token", session.access_token);
+        setSessionChecked(true);
         // Sync balance from DB in case it changed on the platform (e.g. code redemption)
         getMe(session.access_token).then(data => {
           setUser(prev => {
@@ -165,12 +184,25 @@ function App() {
       } catch (err) {
         console.error("Session restore failed:", err);
         supabase.auth.signOut();
+      } finally {
+        setSessionChecked(true);
       }
+    }).catch((err) => {
+      console.error("Session check failed:", err);
+      setSessionChecked(true);
     });
 
-    // Keep fv_token in sync whenever Supabase silently refreshes the access token
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (session) localStorage.setItem("fv_token", session.access_token);
+    // Keep fv_token in sync whenever Supabase silently refreshes the access token.
+    // SIGNED_OUT also fires when a refresh is rejected mid-play; drop the stored
+    // user then too, rather than leaving a player the server no longer accepts.
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      if (session) {
+        localStorage.setItem("fv_token", session.access_token);
+      } else if (event === "SIGNED_OUT") {
+        localStorage.removeItem("fv_user");
+        localStorage.removeItem("fv_token");
+        setUser(null);
+      }
     });
     return () => subscription.unsubscribe();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -399,6 +431,11 @@ function App() {
 
   if (!user) {
     return <Login onLogin={handleLogin} kickMessage={kickMessage} onKickMessageClear={() => setKickMessage(null)} />;
+  }
+
+  // Restored from localStorage, session still being verified (see above).
+  if (!sessionChecked) {
+    return null;
   }
 
   if (user.needsSetup) {

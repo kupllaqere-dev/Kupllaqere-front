@@ -147,9 +147,14 @@ export default function Npcs() {
   }, []);
 
   useEffect(() => { load(); }, [load]);
-  useEffect(() => () => {
-    for (const p of Object.values(pending)) if (p) URL.revokeObjectURL(p.url);
-  }, [pending]);
+
+  // Previews are freed when they're replaced or dropped — not on every change,
+  // which would break the other slot's preview.
+  const clearPending = () =>
+    setPending((p) => {
+      for (const v of Object.values(p)) if (v) URL.revokeObjectURL(v.url);
+      return { world: null, portrait: null };
+    });
 
   const map = maps.find((m) => m.id === draft?.map_id);
   const sorted = useMemo(() => [...npcs].sort((a, b) => a.name.localeCompare(b.name)), [npcs]);
@@ -160,7 +165,7 @@ export default function Npcs() {
     if (!confirmLeave()) return;
     setDraft(npc ? fromNpc(npc) : blankNpc(draft?.map_id));
     setTab("info");
-    setPending({ world: null, portrait: null });
+    clearPending();
     setDirty(false);
     setError(null);
     setSaved(null);
@@ -179,7 +184,10 @@ export default function Npcs() {
       return;
     }
     setError(null);
-    setPending((p) => ({ ...p, [slot]: { file, url: URL.createObjectURL(file) } }));
+    setPending((p) => {
+      if (p[slot]) URL.revokeObjectURL(p[slot].url);
+      return { ...p, [slot]: { file, url: URL.createObjectURL(file) } };
+    });
     setDirty(true);
   };
 
@@ -207,7 +215,7 @@ export default function Npcs() {
       }
       await load();
       setDraft(fromNpc(npc));
-      setPending({ world: null, portrait: null });
+      clearPending();
       setDirty(false);
       setSaved("Saved — it shows up in the game the next time that map loads.");
     } catch (e) {
@@ -219,7 +227,13 @@ export default function Npcs() {
 
   const COLUMN = { world: "image_url", portrait: "portrait_url" };
   const dropImage = async (slot) => {
-    if (pending[slot]) { setPending((p) => ({ ...p, [slot]: null })); return; }
+    if (pending[slot]) {
+      setPending((p) => {
+        URL.revokeObjectURL(p[slot].url);
+        return { ...p, [slot]: null };
+      });
+      return;
+    }
     if (!draft[COLUMN[slot]]) return;
     setBusy(true);
     try {
