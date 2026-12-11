@@ -1,4 +1,5 @@
 import { io } from "socket.io-client";
+import { getFreshToken } from "../lib/authToken";
 
 export default class SocketManager {
   constructor(url = `${import.meta.env.VITE_API_URL}`) {
@@ -6,7 +7,11 @@ export default class SocketManager {
   }
 
   join(name, userId, gender, x, y, map) {
-    this.socket.emit("player:join", { name, userId, gender, x, y, map });
+    // The server only trusts `userId` once it has verified this token, so make
+    // sure it isn't the expired one left in localStorage from a previous visit.
+    getFreshToken().then((token) => {
+      this.socket.emit("player:join", { name, userId, gender, x, y, map, token: token || null });
+    });
   }
 
   /** Ask the server to move us into another map's room. */
@@ -121,23 +126,6 @@ export default class SocketManager {
 
   onSessionKicked(callback) {
     this.socket.on("session:kicked", callback);
-  }
-
-  // ── Quests ─────────────────────────────────────────
-  /** A tracked action ticked one of today's quests forward. */
-  onQuestProgress(callback) {
-    this.socket.on("quest:progress", callback);
-  }
-
-  // ── Shell game (Beach) ─────────────────────────────
-  /** Pings the server that a round started, for the "play the shell game" quest. */
-  sendShellPlay() {
-    this.socket.emit("shell:play");
-  }
-
-  /** Pings the server that the bar's final checkpoint was reached. */
-  sendShellWin() {
-    this.socket.emit("shell:win");
   }
 
   // ── Chess ──────────────────────────────────────────

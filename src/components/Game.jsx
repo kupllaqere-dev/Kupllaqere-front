@@ -29,6 +29,7 @@ import PlanterSystem, {
   getSeed,
 } from "../game/PlanterSystem";
 import FarmVendor from "../game/FarmVendor";
+import Npc from "../game/Npc";
 import GreenhouseRoom from "../game/GreenhouseRoom";
 import SeedField from "../game/SeedField";
 import ShellSystem from "../game/ShellSystem";
@@ -37,6 +38,8 @@ import ShellMatchGame from "./ShellMatchGame";
 import MinePanel from "./MinePanel";
 import MineRoom from "../game/MineRoom";
 import { consumeItem } from "../api/consumables";
+import { fetchNpcs } from "../api/npcs";
+import NpcDialogue from "./NpcDialogue";
 import PlayerManager from "../game/PlayerManager";
 import MovementManager from "../game/MovementManager";
 import {
@@ -103,6 +106,8 @@ export default function Game({ user, onEquippedChange, onOutfitChange, onSkinCol
   const plantersRef = useRef([]);
   // The gardener NPC who sells Fertilizer and Protection Potions.
   const vendorRef = useRef(null);
+  // Standing NPCs declared by the active map's `npcs` list.
+  const npcsRef = useRef([]);
   // The greenhouse interior drawn around the shelf.
   const roomRef = useRef(null);
   // { x, y } while her shop is open.
@@ -150,6 +155,12 @@ export default function Game({ user, onEquippedChange, onOutfitChange, onSkinCol
   onConsumablesChangeRef.current = onConsumablesChange;
   const onBalancesChangedRef = useRef(onBalancesChanged);
   onBalancesChangedRef.current = onBalancesChanged;
+
+  // NPCs come from the server (npcs table, edited in the admin NPC editor).
+  // The roster is fetched once.
+  const npcRosterRef = useRef(null);
+  const [npcDialog, setNpcDialog] = useState(null);
+  const npcDialogRef = useRef(null);
 
   const showToast = useCallback((toast) => {
     setHarvestToast({ ...toast, id: Date.now() });
@@ -202,6 +213,37 @@ export default function Game({ user, onEquippedChange, onOutfitChange, onSkinCol
     }
   }, [showToast]);
 
+  // The NPCs standing on `map`, from the server roster. Safe to call again
+  // (the roster arriving after the map was built): it replaces what's there.
+  const spawnNpcs = useCallback((scene, map) => {
+    npcsRef.current.forEach((n) => n.destroy());
+    npcsRef.current = (npcRosterRef.current || [])
+      .filter((npc) => npc.mapId === map.id)
+      .map((npc) => {
+        const sprite = new Npc(scene, {
+          id: npc.id,
+          name: npc.name,
+          title: npc.title,
+          sign: npc.sign,
+          image: npc.image,
+          portrait: npc.portrait,
+          imageHeight: npc.imageHeight,
+          flip: npc.flip,
+          x: Math.round(map.width * npc.x),
+          y: Math.round(map.height * npc.y),
+          onClick: () => {
+            setNpcDialog({ npcId: npc.id, opened: Date.now(), portrait: null });
+            sprite.portrait().then((url) =>
+              setNpcDialog((d) => (d && d.npcId === npc.id ? { ...d, portrait: url } : d))
+            );
+          },
+        });
+        // Render the dialogue portrait ahead of time so it's there on the first click.
+        scene.time.delayedCall(300, () => { if (sprite.sprite?.active) sprite.portrait(); });
+        return sprite;
+      });
+  }, []);
+
   // Rebuilds (or tears down) a map's props for whichever map just became
   // active: the Farm's planters and gardener, the Garden's seed drops, and the
   // Beach's shell. Each one lives only as long as the map that declares it.
@@ -210,6 +252,8 @@ export default function Game({ user, onEquippedChange, onOutfitChange, onSkinCol
     plantersRef.current = [];
     vendorRef.current?.destroy();
     vendorRef.current = null;
+    npcsRef.current.forEach((n) => n.destroy());
+    npcsRef.current = [];
     roomRef.current?.destroy();
     roomRef.current = null;
     seedFieldRef.current?.destroy();
@@ -236,6 +280,9 @@ export default function Game({ user, onEquippedChange, onOutfitChange, onSkinCol
       });
       socketRef.current?.requestSeeds();
     }
+
+    setNpcDialog(null);
+    spawnNpcs(scene, map);
 
     if (map.shell) {
       shellRef.current = new ShellSystem(scene, {
@@ -343,7 +390,7 @@ export default function Game({ user, onEquippedChange, onOutfitChange, onSkinCol
         }
       })
       .catch(() => showToast({ text: "Couldn't load the farm" }));
-  }, [handleHarvestPlot, showToast]);
+  }, [handleHarvestPlot, showToast, spawnNpcs]);
 
   useEffect(() => {
     let cancelled = false;
@@ -509,6 +556,7 @@ export default function Game({ user, onEquippedChange, onOutfitChange, onSkinCol
           setPlantMenu(null);
           setPlotTarget(null);
           setVendorShop(null);
+          setNpcDialog(null);
           movement.handleClick(this, pointer, worldRef.current.walkableZones);
         });
 
@@ -570,6 +618,7 @@ export default function Game({ user, onEquippedChange, onOutfitChange, onSkinCol
       clearTimeout(harvestToastTimerRef.current);
       plantersRef.current = [];
       vendorRef.current = null;
+      npcsRef.current = [];
       roomRef.current = null;
       seedFieldRef.current = null;
       shellRef.current = null;
@@ -777,6 +826,41 @@ export default function Game({ user, onEquippedChange, onOutfitChange, onSkinCol
     document.addEventListener("mousedown", onDown);
     return () => document.removeEventListener("mousedown", onDown);
   }, [plotTarget]);
+
+  // Load the NPC roster once; if the map is already up, spawn its NPCs now.
+  // Retries with backoff, so a backend restart or a blip doesn't leave the world empty.
+  useEffect(() => {
+    let cancelled = false;
+    let timer = null;
+    const load = (attempt) => {
+      fetchNpcs()
+        .then(({ npcs }) => {
+          if (cancelled) return;
+          npcRosterRef.current = npcs || [];
+          const scene = sceneRef.current;
+          const map = getMap(worldRef.current.mapId);
+          if (scene && map) spawnNpcs(scene, map);
+        })
+        .catch((err) => {
+          if (cancelled) return;
+          console.error(`Failed to load NPCs (attempt ${attempt}):`, err);
+          timer = setTimeout(() => load(attempt + 1), Math.min(30000, 1000 * 2 ** attempt));
+        });
+    };
+    load(1);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!npcDialog) return;
+    const onDown = (e) => {
+      if (e.target?.tagName === "CANVAS") return;
+      if (npcDialogRef.current?.contains(e.target)) return;
+      setNpcDialog(null);
+    };
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, [npcDialog]);
 
   useEffect(() => {
     if (!vendorShop) return;
@@ -1037,6 +1121,16 @@ export default function Game({ user, onEquippedChange, onOutfitChange, onSkinCol
         />,
         document.body
       )}
+      {npcDialog && createPortal(
+        <NpcDialogue
+          key={`${npcDialog.npcId}-${npcDialog.opened}`}
+          ref={npcDialogRef}
+          npcId={npcDialog.npcId}
+          portrait={npcDialog.portrait}
+          onClose={() => setNpcDialog(null)}
+        />,
+        document.body
+      )}
       {onMine && (
         <MinePanel
           state={mineState}
@@ -1060,8 +1154,6 @@ export default function Game({ user, onEquippedChange, onOutfitChange, onSkinCol
             onCoinsEarnedRef.current?.(amount);
             showToast({ type: "coins", amount });
           }}
-          onRoundStart={() => socketRef.current?.sendShellPlay()}
-          onRoundWin={() => socketRef.current?.sendShellWin()}
         />,
         document.body
       )}

@@ -45,6 +45,8 @@ export const MAPS = {
     colliders:    null,
     collidersKey: null,
     spawn:   { x: 0.5, y: 0.88 },
+    // Standing NPCs come from the database (npcs table, GET /api/npcs), placed
+    // in the admin NPC editor.
   },
   beach: {
     id:      "beach",

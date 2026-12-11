@@ -6,7 +6,6 @@ import PlayerProfile from "./PlayerProfile";
 import SettingsPanel from "./SettingsPanel";
 import MapsModal from "./MapsModal";
 import CollectiblesModal from "./CollectiblesModal";
-import QuestsModal from "./QuestsModal";
 import NameChangeModal from "./NameChangeModal";
 import PlayerThumbnail from "./PlayerThumbnail";
 import GameClock from "./GameClock";
@@ -38,26 +37,18 @@ const VIALS = [
   { key: "lis", label: "Lis", texture: "/assets/xp/vial-liquid-lis.png" },
 ];
 
-// The numbers behind any vial can run large — the readout is compact
-// ("8.4K / 10K") and the tooltip carries the exact numbers.
-const compactXp = new Intl.NumberFormat(undefined, {
-  notation: "compact",
-  maximumFractionDigits: 1,
-});
-
 // Destination for the Farm nav button below.
 const FARM_MAP_ID = "farm";
 
 const NAV_ITEMS = [
   { key: "store", label: "Store", icon: "/assets/ui-icons/Store.png" },
   { key: "maps", label: "Maps", icon: "/assets/ui-icons/Map.png" },
-  { key: "quests", label: "Quests", icon: "/assets/ui-icons/Quests.png" },
   { key: "news", label: "News", icon: "/assets/ui-icons/News.png" },
   { key: "farm", label: "Farm", icon: "/assets/ui-icons/Farm.png" },
   { key: "collectibles", label: "Collectibles", icon: "/assets/ui-icons/Collectibles.png" },
 ];
 
-function HUD({ onLogout, equipped, onEquip, onUnequip, onApplyLookBatch, playerName, onSaveName, outfit, gender, skinColor, bio, onSaveBio, selectedBadge, onSaveBadge, currentUserId, email, role, socket, coins, gems, level, xp, xpForNextLevel, xpPercent, nectarPct, nectarProgress, nectarNeeded, nectarFlyTick, lisPct, lisProgress, lisNeeded, lisFlyTick, onPurchaseComplete, onBalancesChanged, onlinePlayers, currentMap, onChangeMap, seedInventory, consumables, onConsumablesChange, onDevLevelUp, quests, onClaimQuest, onTogglePinQuest }) {
+function HUD({ onLogout, equipped, onEquip, onUnequip, onApplyLookBatch, playerName, onSaveName, outfit, gender, skinColor, bio, onSaveBio, selectedBadge, onSaveBadge, currentUserId, email, role, socket, coins, gems, level, xp, xpForNextLevel, xpPercent, nectarPct, nectarProgress, nectarNeeded, nectarFlyTick, lisPct, lisProgress, lisNeeded, lisFlyTick, onPurchaseComplete, onBalancesChanged, onlinePlayers, currentMap, onChangeMap, seedInventory, consumables, onConsumablesChange, onDevLevelUp }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const menuRef = useRef(null);
   const [showSettings, setShowSettings] = useState(false);
@@ -67,7 +58,6 @@ function HUD({ onLogout, equipped, onEquip, onUnequip, onApplyLookBatch, playerN
   const [renaming, setRenaming] = useState(false);
   const [showMaps, setShowMaps] = useState(false);
   const [showCollectibles, setShowCollectibles] = useState(false);
-  const [showQuests, setShowQuests] = useState(false);
   const [showAngel, setShowAngel] = useState(false);
   const [showChess, setShowChess] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -95,6 +85,16 @@ function HUD({ onLogout, equipped, onEquip, onUnequip, onApplyLookBatch, playerN
   // so the clone is a pure visual — it doesn't drive any real state.
   const vialRefs = useRef({});
   const collectiblesBtnRef = useRef(null);
+  // The nav icons start tucked away behind the arrow toggle.
+  const [navOpen, setNavOpen] = useState(false);
+  const navToggleRef = useRef(null);
+  const navOpenRef = useRef(navOpen);
+  navOpenRef.current = navOpen;
+  // Vials live under the avatar behind their own chevron, also collapsed.
+  const [vialsOpen, setVialsOpen] = useState(false);
+  const vialToggleRef = useRef(null);
+  const vialsOpenRef = useRef(vialsOpen);
+  vialsOpenRef.current = vialsOpen;
   const prevFlyTicksRef = useRef({ nectar: nectarFlyTick, lis: lisFlyTick });
   const [flyingVial, setFlyingVial] = useState(null);
 
@@ -106,8 +106,11 @@ function HUD({ onLogout, equipped, onEquip, onUnequip, onApplyLookBatch, playerN
     prev.lis = lisFlyTick;
     if (!changedKey) return;
 
-    const fromEl = vialRefs.current[changedKey];
-    const toEl = collectiblesBtnRef.current;
+    // A collapsed vial is hidden, so the flourish starts from its chevron.
+    const fromEl = vialsOpenRef.current ? vialRefs.current[changedKey] : vialToggleRef.current;
+    // With the menu collapsed the Collectibles icon is off-screen, so the
+    // vial flies into the toggle instead.
+    const toEl = navOpenRef.current ? collectiblesBtnRef.current : navToggleRef.current;
     if (!fromEl || !toEl) return;
 
     const fromRect = fromEl.getBoundingClientRect();
@@ -384,7 +387,6 @@ function HUD({ onLogout, equipped, onEquip, onUnequip, onApplyLookBatch, playerN
   const menuActions = {
     store: () => setShowStore(true),
     maps: () => setShowMaps(true),
-    quests: () => setShowQuests(true),
     news: () => window.open("https://platform.neclisworld.com", "_blank", "noopener,noreferrer"),
     farm: () => onChangeMap?.(FARM_MAP_ID),
     collectibles: () => setShowCollectibles(true),
@@ -490,14 +492,6 @@ function HUD({ onLogout, equipped, onEquip, onUnequip, onApplyLookBatch, playerN
           onUseConsumable={handleUseConsumable}
         />
       )}
-      {showQuests && (
-        <QuestsModal
-          onClose={() => setShowQuests(false)}
-          quests={quests}
-          onClaim={onClaimQuest}
-          onTogglePin={onTogglePinQuest}
-        />
-      )}
       {renaming && (
         <NameChangeModal
           currentName={playerName || ""}
@@ -579,53 +573,80 @@ function HUD({ onLogout, equipped, onEquip, onUnequip, onApplyLookBatch, playerN
                 </S.NameRow>
                 <GameClock />
               </S.NamePlate>
+              <S.VialToggleSlot>
+              <S.NavToggle
+                ref={vialToggleRef}
+                $open={vialsOpen}
+                $vertical
+                onClick={() => setVialsOpen((o) => !o)}
+                title={vialsOpen ? "Hide vials" : "Show vials"}
+                aria-label={vialsOpen ? "Hide vials" : "Show vials"}
+                aria-expanded={vialsOpen}
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M9 5l7 7-7 7" />
+                </svg>
+              </S.NavToggle>
+              </S.VialToggleSlot>
               <FriendOnlineToasts socket={socket} />
 
-              {(quests?.quests ?? []).some((q) => q.pinned) && (
-                <S.PinnedQuestDock>
-                  {quests.quests
-                    .filter((q) => q.pinned)
-                    .map((q) => {
-                      const claimable = q.completed && !q.claimed;
+              <S.UnderAvatar>
+                <S.VialBar $open={vialsOpen}>
+                  <S.NavSlide $open={vialsOpen} $dir="down" aria-hidden={!vialsOpen}>
+                  <S.VialDock>
+                    {VIALS.map(({ key, label, texture }) => {
+                      const isXp = key === "xp";
+                      const v = VIAL_VALUES[key];
+                      // The server sends what the next fill costs, null once XP hits the
+                      // level cap (Nectar/Lis never cap) — and nothing at all until the
+                      // first payload lands, which is the case a cached fv_user from
+                      // before the curve falls into.
+                      const cost = typeof v.needed === "number" && v.needed > 0 ? v.needed : null;
+                      const capped = isXp && v.needed === null;
+                      const pct = Math.max(0, Math.min(100, v.pct ?? 0));
+                      let title = `${label} ${Math.round(pct)}%`;
+                      if (cost) {
+                        title = isXp
+                          ? `${label} ${Math.round(v.progress ?? 0).toLocaleString()} / ${cost.toLocaleString()} to level ${(level ?? 1) + 1}`
+                          : `${label} ${Math.round(v.progress ?? 0).toLocaleString()} / ${cost.toLocaleString()} to the next vial`;
+                      } else if (capped) {
+                        title = `${label} — level ${level ?? 1}, fully levelled`;
+                      }
                       return (
-                        <S.PinnedQuestRow
-                          key={q.key}
-                          $claimable={claimable}
-                          onClick={() => claimable && onClaimQuest?.(q.key)}
-                        >
-                          <S.PinnedQuestHeader>
-                            <S.PinnedQuestHeaderTitle>Daily - {q.title}</S.PinnedQuestHeaderTitle>
-                            <S.PinnedQuestActions>
-                              <S.PinnedQuestActionBtn
-                                title="Open Quests"
-                                onClick={(e) => { e.stopPropagation(); setShowQuests(true); }}
-                              >
-                                ⤢
-                              </S.PinnedQuestActionBtn>
-                              <S.PinnedQuestActionBtn
-                                title="Unpin from HUD"
-                                onClick={(e) => { e.stopPropagation(); onTogglePinQuest?.(q.key, false); }}
-                              >
-                                ✕
-                              </S.PinnedQuestActionBtn>
-                            </S.PinnedQuestActions>
-                          </S.PinnedQuestHeader>
-                          <S.PinnedQuestMain>
-                            <S.PinnedQuestObjective>{q.label}</S.PinnedQuestObjective>
-                            <S.PinnedQuestStats>
-                              <S.PinnedQuestCount $done={claimable || q.claimed}>
-                                {q.progress} / {q.target}
-                              </S.PinnedQuestCount>
-                              {claimable && <S.PinnedQuestClaim>Claim</S.PinnedQuestClaim>}
-                            </S.PinnedQuestStats>
-                          </S.PinnedQuestMain>
-                        </S.PinnedQuestRow>
+                        <S.VialColumn key={key} ref={(el) => { vialRefs.current[key] = el; }}>
+                          <S.Vial title={title}>
+                            <S.VialTube>
+                              <S.VialFill $pct={pct} $texture={texture} />
+                            </S.VialTube>
+                            <S.VialGlass src="/assets/xp/vial.png" alt="" />
+                          </S.Vial>
+                          <S.VialInputLabel>{label}</S.VialInputLabel>
+                        </S.VialColumn>
                       );
                     })}
-                </S.PinnedQuestDock>
-              )}
+                  </S.VialDock>
+                  </S.NavSlide>
+                </S.VialBar>
+              </S.UnderAvatar>
             </S.AvatarBlock>
 
+            <S.NavToggleSlot>
+              <S.NavToggle
+                ref={navToggleRef}
+                $open={navOpen}
+                onClick={() => setNavOpen((o) => !o)}
+                title={navOpen ? "Hide menu" : "Show menu"}
+                aria-label={navOpen ? "Hide menu" : "Show menu"}
+                aria-expanded={navOpen}
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M9 5l7 7-7 7" />
+                </svg>
+              </S.NavToggle>
+            </S.NavToggleSlot>
+
+            <S.NavDrawer>
+            <S.NavSlide $open={navOpen} aria-hidden={!navOpen}>
             <S.ButtonRow>
               {NAV_ITEMS.map((item, i) => (
                 <S.IconButton
@@ -639,6 +660,8 @@ function HUD({ onLogout, equipped, onEquip, onUnequip, onApplyLookBatch, playerN
                 </S.IconButton>
               ))}
             </S.ButtonRow>
+            </S.NavSlide>
+            </S.NavDrawer>
           </S.TopRow>
         </S.PanelStack>
 
@@ -657,47 +680,6 @@ function HUD({ onLogout, equipped, onEquip, onUnequip, onApplyLookBatch, playerN
           </S.BuyButton>
         </S.CurrencyBar>
 
-        <S.VialDock>
-          {VIALS.map(({ key, label, texture }) => {
-            const isXp = key === "xp";
-            const v = VIAL_VALUES[key];
-            // The server sends what the next fill costs, null once XP hits the
-            // level cap (Nectar/Lis never cap) — and nothing at all until the
-            // first payload lands, which is the case a cached fv_user from
-            // before the curve falls into.
-            const cost = typeof v.needed === "number" && v.needed > 0 ? v.needed : null;
-            const capped = isXp && v.needed === null;
-            const pct = Math.max(0, Math.min(100, v.pct ?? 0));
-            let title = `${label} ${Math.round(pct)}%`;
-            if (cost) {
-              title = isXp
-                ? `${label} ${Math.round(v.progress ?? 0).toLocaleString()} / ${cost.toLocaleString()} to level ${(level ?? 1) + 1}`
-                : `${label} ${Math.round(v.progress ?? 0).toLocaleString()} / ${cost.toLocaleString()} to the next vial`;
-            } else if (capped) {
-              title = `${label} — level ${level ?? 1}, fully levelled`;
-            }
-            return (
-              <S.VialColumn key={key} ref={(el) => { vialRefs.current[key] = el; }}>
-                <S.Vial title={title}>
-                  <S.VialTube>
-                    <S.VialFill $pct={pct} $texture={texture} />
-                  </S.VialTube>
-                  <S.VialGlass src="/assets/xp/vial.png" alt="" />
-                </S.Vial>
-                <S.VialReadoutWrap>
-                  <S.VialInputLabel>{label}</S.VialInputLabel>
-                  <S.VialReadout title={title}>
-                    {cost
-                      ? `${compactXp.format(Math.round(v.progress ?? 0))}/${compactXp.format(cost)}`
-                      : capped
-                        ? "MAX"
-                        : `${Math.round(pct)}%`}
-                  </S.VialReadout>
-                </S.VialReadoutWrap>
-              </S.VialColumn>
-            );
-          })}
-        </S.VialDock>
         {flyingVial && (
           <S.VialFlyClone
             style={{

@@ -9,6 +9,8 @@ const NAV_ITEMS = [
   { to: "/online",      label: "Online Now",  icon: "🟢" },
   { to: "/mail",        label: "Mail",        icon: "✉" },
   { to: "/submissions", label: "Submissions", icon: "📋" },
+  { to: "/npcs",        label: "NPCs",        icon: "🧝" },
+  { to: "/quests",      label: "Quests",      icon: "📜" },
 ];
 
 export default function Layout() {

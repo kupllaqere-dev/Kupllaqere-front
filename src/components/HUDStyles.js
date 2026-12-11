@@ -62,6 +62,85 @@ export const ButtonRow = styled.div`
   gap: 12px;
 `;
 
+// Whatever is tucked behind a chevron (the nav buttons, or the vials under
+// the avatar). Slides and fades as one piece.
+export const NavSlide = styled.div`
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  /* Only the buttons/vials themselves take clicks; the gaps fall through to
+     the game. */
+  pointer-events: none;
+  transform: ${({ $open, $dir }) =>
+    $open ? "none" : $dir === "down" ? "translateY(-30px)" : "translateX(-60px)"};
+  opacity: ${({ $open }) => ($open ? 1 : 0)};
+  /* Hidden once the slide-out finishes, so the collapsed panel (which sits
+     over the chevron) can't be hovered or clicked. */
+  visibility: ${({ $open }) => ($open ? "visible" : "hidden")};
+  transition: transform 0.38s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.3s ease,
+    visibility 0s linear ${({ $open }) => ($open ? "0s" : "0.38s")};
+
+  /* IconButton and Vial force pointer-events on, so they have to be
+     overridden here to keep clicks off them while they slide away. */
+  ${({ $open }) => !$open && css`
+    &, & * {
+      pointer-events: none !important;
+    }
+  `}
+`;
+
+// No clipping here on purpose: a clip box leaves a visible "wall" the icons
+// get sliced against. Instead the panel slides a short distance while fading,
+// so it appears to drift out from the chevron.
+export const NavDrawer = styled.div`
+  pointer-events: none;
+`;
+
+const NAV_TOGGLE = 46;
+export const NavToggleSlot = styled.div`
+  height: ${ICON_BTN}px;
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+`;
+
+export const NavToggle = styled.button`
+  width: ${NAV_TOGGLE}px;
+  height: ${NAV_TOGGLE}px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  outline: none;
+  background: none;
+  color: #ffd65a;
+  cursor: pointer;
+  pointer-events: all;
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.5));
+  transition: transform 0.12s ease;
+
+  &:hover svg {
+    scale: 1.15;
+    filter: drop-shadow(0 0 4px rgba(255, 214, 90, 0.95))
+      drop-shadow(0 0 10px rgba(255, 180, 0, 0.6));
+  }
+
+  &:active {
+    transform: scale(0.94);
+  }
+
+  svg {
+    width: 32px;
+    height: 32px;
+    /* Horizontal: > closed, < open. Vertical: v closed, ^ open. */
+    transform: rotate(${({ $open, $vertical }) =>
+      $vertical ? ($open ? "-90deg" : "90deg") : $open ? "180deg" : "0deg"});
+    transition: transform 0.3s ease, scale 0.12s ease, filter 0.2s ease;
+  }
+`;
+
 // Wraps the ring + nameplate so the ring's hover/active effects (filter and
 // transform cascade to descendants) stay off the name and level.
 export const AvatarBlock = styled.div`
@@ -119,11 +198,18 @@ export const AvatarFrame = styled.div`
 // The art in /assets/xp is exported at 2x for a 36x180 box. TUBE is the glass
 // interior — the white area of vial-mask.png, which is traced from the vial's own
 // transparent interior — measured in that same 36x180 space.
-const VIAL_W = 36;
-const VIAL_H = 180;
-const TUBE = { left: 3.5, top: 46, width: 28.5, height: 115 };
+// VIAL_SCALE shrinks the whole vial (glass, tube interior, liquid tile) evenly.
+const VIAL_SCALE = 0.72;
+const VIAL_W = 36 * VIAL_SCALE;
+const VIAL_H = 180 * VIAL_SCALE;
+const TUBE = {
+  left: 3.5 * VIAL_SCALE,
+  top: 46 * VIAL_SCALE,
+  width: 28.5 * VIAL_SCALE,
+  height: 115 * VIAL_SCALE,
+};
 // Every vial-liquid-*.png is a vertically seamless tile, so it can scroll forever.
-const LIQUID_TILE_H = 84;
+const LIQUID_TILE_H = 84 * VIAL_SCALE;
 
 const liquidFlow = keyframes`
   from { background-position: center 0; }
@@ -131,157 +217,53 @@ const liquidFlow = keyframes`
 `;
 
 export const VialDock = styled.div`
-  position: absolute;
-  bottom: 16px;
-  left: 16px;
   display: flex;
   align-items: flex-end;
-  gap: 14px;
+  gap: 12px;
+  pointer-events: none;
+`;
+
+// Everything hanging below the nameplate/clock: the vial bar.
+export const UnderAvatar = styled.div`
+  position: absolute;
+  top: calc(100% + 55px);
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
   pointer-events: none;
   z-index: 5;
 `;
 
-// Pinned quests. Sits inside AvatarBlock (a sibling of NamePlate/FriendToastStack,
-// see HUD.jsx), positioned relative to it the same way those are — so "under
-// the clock" is just clearing NamePlate (~30px) + GameClock (~30px) below the
-// ring's own 162px. No rounded corners, and each row's top-right corner is
-// chamfered (clip-path) rather than square, for a tag-like read.
-const QUEST_FONT = "Quicksand, Nunito, Poppins, sans-serif";
-const QUEST_GOLD = "#ffd65a";
-
-export const PinnedQuestDock = styled.div`
+// The vials' chevron: just left of the clock and a touch below it. Absolute
+// inside AvatarBlock, rendered after NamePlate so it sits above ClockRow.
+export const VialToggleSlot = styled.div`
   position: absolute;
-  top: calc(100% + 55px);
-  left: 0;
-  width: 340px;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  pointer-events: all;
-  z-index: 5;
+  top: calc(100% + 14px);
+  left: 6px;
+  z-index: 6;
 `;
 
-export const PinnedQuestRow = styled.div`
+// Vials dropping down below the clock. The height animates between nothing
+// and "full vials" so it glides open rather than jumping.
+const VIAL_BAR_OPEN = Math.ceil(VIAL_H) + 20; // vial + its label
+const VIAL_BAR_GAP = 14; // space below the vials while open
+// Spans the avatar ring's width with the vials centred, so the middle vial
+// sits right under the centre of the frame.
+export const VialBar = styled.div`
+  width: ${RING_SIZE}px;
   display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px 16px 18px;
-  background: rgba(15, 13, 18, 0.22);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-bottom: 2px solid rgba(255, 255, 255, 0.16);
-  clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 100%, 0 100%);
-  cursor: ${({ $claimable }) => ($claimable ? "pointer" : "default")};
-  transition: background 0.15s ease;
-
-  ${({ $claimable }) =>
-    $claimable &&
-    css`
-      background: rgba(255, 214, 90, 0.1);
-      border-bottom-color: rgba(255, 214, 90, 0.55);
-      &:hover { background: rgba(255, 214, 90, 0.18); }
-    `}
-`;
-
-export const PinnedQuestHeader = styled.div`
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-`;
-
-export const PinnedQuestHeaderTitle = styled.span`
-  flex: 1;
-  min-width: 0;
-  font-family: ${QUEST_FONT};
-  font-size: 15px;
-  font-weight: 800;
-  color: #ffffff;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.7);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-`;
-
-export const PinnedQuestActions = styled.div`
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-`;
-
-export const PinnedQuestActionBtn = styled.button`
-  width: 22px;
-  height: 22px;
-  flex-shrink: 0;
-  padding: 0;
-  border-radius: 5px;
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  background: rgba(0, 0, 0, 0.35);
-  color: rgba(255, 255, 255, 0.8);
-  font-size: 12px;
-  line-height: 1;
-  display: flex;
-  align-items: center;
   justify-content: center;
-  cursor: pointer;
-  transition: all 0.15s ease;
-
-  &:hover {
-    background: rgba(255, 255, 255, 0.18);
-    color: #ffffff;
-  }
+  align-items: flex-start;
+  height: ${({ $open }) => ($open ? VIAL_BAR_OPEN + VIAL_BAR_GAP : 0)}px;
+  transition: height 0.38s cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
 `;
 
-export const PinnedQuestMain = styled.div`
-  display: flex;
-  align-items: center;
-  gap: 12px;
-`;
-
-export const PinnedQuestObjective = styled.span`
-  flex: 1;
-  min-width: 0;
-  display: block;
-  font-family: ${QUEST_FONT};
-  font-size: 13px;
-  font-weight: 600;
-  color: rgba(255, 255, 255, 0.85);
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-`;
-
-export const PinnedQuestStats = styled.div`
-  flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 8px;
-`;
-
-export const PinnedQuestCount = styled.span`
-  font-family: ${QUEST_FONT};
-  font-size: 14px;
-  font-weight: 800;
-  color: ${({ $done }) => ($done ? QUEST_GOLD : "#ffffff")};
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
-  white-space: nowrap;
-`;
-
-export const PinnedQuestClaim = styled.span`
-  font-family: ${QUEST_FONT};
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 0.2px;
-  color: #241a00;
-  background: ${QUEST_GOLD};
-  padding: 4px 10px;
-  border-radius: 6px;
-  white-space: nowrap;
-`;
-
+// Fixed width so every column is the same size whatever its label —
+// otherwise "Nectar" vs "XP"/"Lis" would pull the middle vial off-centre.
 export const VialColumn = styled.div`
+  width: 44px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -336,35 +318,6 @@ export const VialInputLabel = styled.span`
   font-weight: 700;
   letter-spacing: 0.6px;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
-`;
-
-// All three vials are server-driven now, each with its own readout chip —
-// it sizes to its text since the underlying numbers can run longer than a
-// percentage (e.g. "8.4K/10K").
-export const VialReadoutWrap = styled.div`
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-`;
-
-export const VialReadout = styled.span`
-  min-width: 54px;
-  height: 30px;
-  box-sizing: border-box;
-  padding: 0 6px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: ${PANEL_BG};
-  border: 1px solid rgba(255, 255, 255, 0.45);
-  border-radius: 8px;
-  color: rgba(240, 225, 255, 0.97);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.2px;
-  white-space: nowrap;
-  pointer-events: all;
 `;
 
 export const VialGlass = styled.img`

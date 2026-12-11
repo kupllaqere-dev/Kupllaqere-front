@@ -87,3 +87,36 @@ export const getMail = (params = {}) =>
   request(`/api/admin/mail?${new URLSearchParams(params)}`);
 export const deleteMail = (id) =>
   request(`/api/admin/mail/${id}`, { method: "DELETE" });
+
+// NPCs — fv-game-back/routes/adminNpcs.js
+export const API_BASE = BASE;
+export const getNpcs = () => request("/api/admin/npcs");
+export const saveNpc = (id, data) =>
+  request(`/api/admin/npcs/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(data) });
+export const deleteNpc = (id) =>
+  request(`/api/admin/npcs/${encodeURIComponent(id)}`, { method: "DELETE" });
+/** slot: "world" (how the NPC looks on the map) or "portrait" (behind the dialogue box). */
+export const uploadNpcImage = (id, slot, file) => {
+  const form = new FormData();
+  form.append("image", file);
+  return request(`/api/admin/npcs/${encodeURIComponent(id)}/image/${slot}`, { method: "POST", body: form });
+};
+export const removeNpcImage = (id, slot) =>
+  request(`/api/admin/npcs/${encodeURIComponent(id)}/image/${slot}`, { method: "DELETE" });
+
+// Quests — fv-game-back/routes/adminQuests.js
+export const getQuests = () => request("/api/admin/quests");
+export const createQuest = (data) =>
+  request("/api/admin/quests", { method: "POST", body: JSON.stringify(data) });
+export const saveQuest = (id, data) =>
+  request(`/api/admin/quests/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(data) });
+export const deleteQuest = (id) =>
+  request(`/api/admin/quests/${encodeURIComponent(id)}`, { method: "DELETE" });
+/** slot: "portrait" (behind the chat box) or "chatbox" (the chat box artwork). */
+export const uploadQuestImage = (id, slot, file) => {
+  const form = new FormData();
+  form.append("image", file);
+  return request(`/api/admin/quests/${encodeURIComponent(id)}/image/${slot}`, { method: "POST", body: form });
+};
+export const removeQuestImage = (id, slot) =>
+  request(`/api/admin/quests/${encodeURIComponent(id)}/image/${slot}`, { method: "DELETE" });

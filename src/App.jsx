@@ -9,7 +9,6 @@ import { readAuthParams, isAuthLink } from "./auth/authLink";
 import { updateName, updateBio, updateBadge, getMe } from "./api/auth";
 import { fetchSeeds } from "./api/seeds";
 import { fetchConsumables } from "./api/consumables";
-import { fetchQuests, claimQuest as claimQuestApi, setQuestPin as setQuestPinApi } from "./api/quests";
 import supabase from "./lib/supabase";
 import { useScaling } from "./hooks/useScaling";
 import { DEFAULT_MAP } from "./game/MapManager";
@@ -67,8 +66,6 @@ function App() {
   // Bought one-shot items, sharing the Collectibles bag with seeds:
   // { catalogue, owned: { itemId: count } }.
   const [consumables, setConsumables] = useState({ catalogue: [], owned: {} });
-  // Today's 5 daily quests, mirroring the server (fv-game-back/lib/quests.js).
-  const [quests, setQuests] = useState({ questDay: null, quests: [], pinnedKeys: [] });
   // Bumped once per level gained; LevelUpNotification replays on every change.
   const [levelUpTick, setLevelUpTick] = useState(0);
   const triggerLevelUp = useCallback(() => setLevelUpTick((n) => n + 1), []);
@@ -350,47 +347,7 @@ function App() {
     fetchConsumables()
       .then((data) => setConsumables(data))
       .catch(() => {});
-    fetchQuests()
-      .then((data) => setQuests(data))
-      .catch(() => {});
   }, [user?.id, user?.needsSetup]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Live ticks from tracked actions (visiting a map, chatting, harvesting...)
-  // land here rather than requiring a refetch of the whole quest list.
-  useEffect(() => {
-    if (!gameSocket) return;
-    const handler = ({ questDay, key, progress, target, completed }) => {
-      setQuests((prev) => {
-        if (prev.questDay && questDay && prev.questDay !== questDay) return prev;
-        return {
-          ...prev,
-          quests: prev.quests.map((q) => (q.key === key ? { ...q, progress, target, completed } : q)),
-        };
-      });
-    };
-    gameSocket.onQuestProgress(handler);
-    return () => gameSocket.off("quest:progress", handler);
-  }, [gameSocket]);
-
-  const handleClaimQuest = useCallback(async (questKey) => {
-    const result = await claimQuestApi(questKey);
-    setQuests((prev) => ({
-      ...prev,
-      quests: prev.quests.map((q) => (q.key === questKey ? { ...q, claimed: true } : q)),
-    }));
-    handleBalancesChanged(result);
-  }, [handleBalancesChanged]);
-
-  const handleTogglePinQuest = useCallback(async (questKey, pinned) => {
-    await setQuestPinApi(questKey, pinned);
-    setQuests((prev) => ({
-      ...prev,
-      quests: prev.quests.map((q) => (q.key === questKey ? { ...q, pinned } : q)),
-      pinnedKeys: pinned
-        ? [...prev.pinnedKeys, questKey]
-        : prev.pinnedKeys.filter((k) => k !== questKey),
-    }));
-  }, []);
 
   // The shop hands back the new counts after a purchase; the bag mirrors them
   // rather than refetching.
@@ -513,9 +470,6 @@ function App() {
           consumables={consumables}
           onConsumablesChange={handleConsumablesChange}
           onDevLevelUp={triggerLevelUp}
-          quests={quests}
-          onClaimQuest={handleClaimQuest}
-          onTogglePinQuest={handleTogglePinQuest}
         />
         <LevelUpNotification trigger={levelUpTick} level={user?.level ?? 1} />
       </div>
