@@ -13,6 +13,27 @@ function worldWidth(imgW, imgH) {
 
 export const DEFAULT_MAP = "garden";
 
+// Walkable zones drawn in the admin Maps page (GET /api/maps/walkable), as
+// fractions of each map's width/height. Fetched again on every map load so an
+// admin's edit reaches players on their next teleport. A map the server doesn't
+// list keeps its built-in collision (its colliders file, or a room's floor).
+const ZONES_KEY = "walkable-zones";
+const ZONES_URL = `${import.meta.env.VITE_API_URL}/api/maps/walkable`;
+let lastAdminZones = null; // last good response, used if a refetch fails
+
+function queueAdminZones(scene) {
+  scene.cache.json.remove(ZONES_KEY); // the loader skips keys already cached
+  scene.load.json(ZONES_KEY, ZONES_URL);
+}
+
+function adminZonesFor(scene, map) {
+  const fresh = scene.cache.json.get(ZONES_KEY)?.maps;
+  if (fresh && typeof fresh === "object") lastAdminZones = fresh;
+  const zones = lastAdminZones?.[map.id];
+  if (!Array.isArray(zones)) return null;
+  return zones.map((poly) => poly.map(([x, y]) => [x * map.width, y * map.height]));
+}
+
 /**
  * Map registry. `side` picks which half of the Maps modal the map is listed on.
  * `colliders` is optional — a map without one is walkable everywhere inside its
@@ -171,22 +192,23 @@ export function preloadMap(scene, mapId = DEFAULT_MAP) {
   const map = getMap(mapId);
   if (map.path) scene.load.image(map.texture, map.path);
   if (map.colliders) scene.load.json(map.collidersKey, map.colliders);
+  queueAdminZones(scene);
 }
 
 /**
- * Fetches a map's texture (and colliders) if the scene doesn't have them yet.
- * Resolves with the map config once the loader is done.
+ * Fetches a map's texture (and colliders) if the scene doesn't have them yet,
+ * plus the latest admin walkable zones. Resolves with the map config once the
+ * loader is done.
  */
 export function ensureMapLoaded(scene, mapId, onProgress) {
   const map = getMap(mapId);
   const needsTexture   = !!map.path && !scene.textures.exists(map.texture);
   const needsColliders = !!map.collidersKey && !scene.cache.json.exists(map.collidersKey);
 
-  if (!needsTexture && !needsColliders) return Promise.resolve(map);
-
   return new Promise((resolve) => {
     if (needsTexture)   scene.load.image(map.texture, map.path);
     if (needsColliders) scene.load.json(map.collidersKey, map.colliders);
+    queueAdminZones(scene);
 
     const handleProgress = (value) => onProgress?.(value);
     if (onProgress) scene.load.on("progress", handleProgress);
@@ -226,7 +248,9 @@ function paintScenery(scene, map) {
 
 /**
  * Tears down the previous map's display objects and builds `mapId`.
- * Returns { map, walkableZones, spawn }.
+ * Returns { map, walkableZones, customZones, spawn } — customZones is true when
+ * the zones were drawn in the admin Maps page, so callers must not replace them
+ * with a room's built-in floor.
  */
 export function createMap(scene, mapId = DEFAULT_MAP) {
   currentMapObjects.forEach((obj) => obj.destroy());
@@ -252,11 +276,14 @@ export function createMap(scene, mapId = DEFAULT_MAP) {
   }
 
   let walkableZones = [];
+  const adminZones = adminZonesFor(scene, map);
   const collidersData = map.collidersKey ? scene.cache.json.get(map.collidersKey) : null;
-  if (collidersData?.walkableZones) {
+  if (adminZones) {
+    walkableZones = adminZones;
+  } else if (collidersData?.walkableZones) {
     walkableZones = collidersData.walkableZones.map((z) => z.points);
-    setPerspectiveFromColliders(walkableZones);
   }
+  if (walkableZones.length) setPerspectiveFromColliders(walkableZones);
 
-  return { map, walkableZones, spawn: spawnPoint(map) };
+  return { map, walkableZones, customZones: !!adminZones, spawn: spawnPoint(map) };
 }

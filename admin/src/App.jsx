@@ -10,6 +10,7 @@ import Mail from "./pages/Mail";
 import Submissions from "./pages/Submissions";
 import Npcs from "./pages/Npcs";
 import Quests from "./pages/Quests";
+import Maps from "./pages/Maps";
 
 function RequireAuth({ children }) {
   return getToken() ? children : <Navigate to="/login" replace />;
@@ -37,6 +38,7 @@ export default function App() {
           <Route path="submissions" element={<Submissions />} />
           <Route path="npcs" element={<Npcs />} />
           <Route path="quests" element={<Quests />} />
+          <Route path="maps" element={<Maps />} />
         </Route>
       </Routes>
     </BrowserRouter>

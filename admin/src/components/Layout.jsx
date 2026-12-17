@@ -11,6 +11,7 @@ const NAV_ITEMS = [
   { to: "/submissions", label: "Submissions", icon: "📋" },
   { to: "/npcs",        label: "NPCs",        icon: "🧝" },
   { to: "/quests",      label: "Quests",      icon: "📜" },
+  { to: "/maps",        label: "Maps",        icon: "🗺" },
 ];
 
 export default function Layout() {

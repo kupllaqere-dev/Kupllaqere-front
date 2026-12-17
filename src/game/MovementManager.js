@@ -74,7 +74,11 @@ export default class MovementManager {
     const newY = Phaser.Math.Clamp(curY + dy, 0, this.mapHeight);
 
     let finalX = curX, finalY = curY;
-    if (walkableZones.length > 0 && (dx !== 0 || dy !== 0)) {
+    // Someone standing outside every zone (a spawn point outside the areas
+    // drawn in the admin Maps page, say) moves freely until they step in, so
+    // they're never frozen in place.
+    const contained = walkableZones.length > 0 && walkableZones.some(z => pointInPolygon(curX, curY, z));
+    if (contained && (dx !== 0 || dy !== 0)) {
       if (walkableZones.some(z => pointInPolygon(newX, newY, z))) {
         finalX = newX; finalY = newY;
       } else {

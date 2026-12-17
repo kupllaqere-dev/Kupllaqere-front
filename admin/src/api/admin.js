@@ -173,3 +173,13 @@ export const uploadQuestImage = (id, target, kind, file) => {
 };
 export const removeQuestImage = (id, target, kind) =>
   request(`/api/admin/quests/${encodeURIComponent(id)}/image/${encodeURIComponent(target)}/${kind}`, { method: "DELETE" });
+
+// Maps — fv-game-back/routes/adminMaps.js
+/** { maps, zones } — zones: { [mapId]: { zones, updated_at } } for maps with saved zones. */
+export const getMapZones = () => request("/api/admin/maps");
+/** zones: [[[x, y], ...], ...] as fractions of the map's width/height; [] = walk anywhere. */
+export const saveMapZones = (mapId, zones) =>
+  request(`/api/admin/maps/${encodeURIComponent(mapId)}/walkable`, { method: "PUT", body: JSON.stringify({ zones }) });
+/** Forget the saved zones: the map goes back to the game's built-in collision. */
+export const resetMapZones = (mapId) =>
+  request(`/api/admin/maps/${encodeURIComponent(mapId)}/walkable`, { method: "DELETE" });

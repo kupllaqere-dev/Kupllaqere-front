@@ -301,7 +301,8 @@ export default function Game({ user, onEquippedChange, onOutfitChange, onSkinCol
     if (map.room === "mine") {
       const floorY = MINE_FLOOR_Y;
       mineRoomRef.current = new MineRoom(scene, { width: map.width, height: map.height, floorY });
-      worldRef.current.walkableZones = [[
+      // Zones drawn in the admin Maps page win over the built-in floor.
+      if (!worldRef.current.customZones) worldRef.current.walkableZones = [[
         [0, floorY + 60],
         [map.width, floorY + 60],
         [map.width, map.height],
@@ -350,7 +351,7 @@ export default function Game({ user, onEquippedChange, onOutfitChange, onSkinCol
     // Keep the player on the floor in front of the shelf, so they can never
     // wander in behind it.
     const groundTop = SHELF_BOTTOM + 8;
-    worldRef.current.walkableZones = [[
+    if (!worldRef.current.customZones) worldRef.current.walkableZones = [[
       [0, groundTop],
       [map.width, groundTop],
       [map.width, map.height],
@@ -514,7 +515,7 @@ export default function Game({ user, onEquippedChange, onOutfitChange, onSkinCol
 
       function preload() {
         this.load.on("loaderror", file => {
-          if (file.key !== "colliders") console.error("Load error:", file.key);
+          if (file.key !== "colliders" && file.key !== "walkable-zones") console.error("Load error:", file.key);
         });
         this.load.on("progress", value => setLoadProgress(0.1 + value * 0.75));
         preloadMap(this);
@@ -523,8 +524,8 @@ export default function Game({ user, onEquippedChange, onOutfitChange, onSkinCol
       }
 
       function create() {
-        const { map, walkableZones, spawn } = createMap(this, DEFAULT_MAP);
-        worldRef.current = { mapId: map.id, walkableZones };
+        const { map, walkableZones, customZones, spawn } = createMap(this, DEFAULT_MAP);
+        worldRef.current = { mapId: map.id, walkableZones, customZones };
         sceneRef.current = this;
         mountMapProps(this, map);
 
@@ -653,8 +654,8 @@ export default function Game({ user, onEquippedChange, onOutfitChange, onSkinCol
       mp.playerManager?.clearAll();
       setChatMessages([]);
 
-      const { map, walkableZones, spawn } = createMap(scene, target.id);
-      worldRef.current = { mapId: map.id, walkableZones };
+      const { map, walkableZones, customZones, spawn } = createMap(scene, target.id);
+      worldRef.current = { mapId: map.id, walkableZones, customZones };
 
       const movement = movementRef.current;
       if (movement) {
